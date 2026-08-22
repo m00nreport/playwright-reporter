@@ -3,254 +3,187 @@
 [![npm](https://img.shields.io/npm/v/@m00nsolutions/playwright-reporter.svg)](https://www.npmjs.com/package/@m00nsolutions/playwright-reporter)
 [![CI](https://github.com/m00nreport/playwright-reporter/actions/workflows/ci.yml/badge.svg)](https://github.com/m00nreport/playwright-reporter/actions/workflows/ci.yml)
 [![node](https://img.shields.io/node/v/@m00nsolutions/playwright-reporter.svg)](https://www.npmjs.com/package/@m00nsolutions/playwright-reporter)
-[![license](https://img.shields.io/npm/l/@m00nsolutions/playwright-reporter.svg)](LICENSE)
+[![license](https://img.shields.io/npm/l/@m00nsolutions/playwright-reporter.svg)](https://github.com/m00nreport/playwright-reporter/blob/main/LICENSE)
 
-Official Playwright test reporter for [M00N Report](https://m00nreport.com), an AI-native test management platform. Streams live steps, attachments, traces and retries into your test cases and releases while the run is still executing.
+Official Playwright reporter for [M00N Report](https://m00nreport.com), an AI-native test management platform. Steps, screenshots, videos, traces and retries land in M00N Report while the run is still executing, and each result can carry the manual test case it covers.
 
 ## Features
 
-- 🚀 **Real-time streaming** - Watch test steps execute live in the dashboard
-- 📎 **Attachment support** - Screenshots, videos, traces, and custom files, with large files uploaded directly to storage
-- 🛟 **Never fails your run** - Every network path degrades quietly; a reporting problem is never a test failure
-- 🔄 **Retry tracking** - Automatic tracking of test retries with attempt history
-- 🏷️ **Tags & attributes** - Organize runs with custom metadata
-- 🔒 **Secure** - API key authentication per project
+- **Live, not post-run** - steps appear as they execute, so a failure is visible before the suite finishes
+- **Every Playwright artifact** - screenshots, videos and traces upload automatically, large files straight to storage
+- **Links to your test cases** - a `caseId` annotation ties an automated result to the manual case it covers
+- **CI metadata with no wiring** - branch, commit, build URL and who triggered it, detected from seven providers
+- **Never fails your run** - every network path degrades quietly; a reporting problem is not a test failure
+
+## Requirements
+
+Node 18 or newer, and `@playwright/test` 1.40 or newer. The reporter is loaded by Playwright itself, so a version below the floor fails at startup rather than silently.
 
 ## Installation
 
 ```bash
-npm install @m00nsolutions/playwright-reporter --save-dev
-# or
-yarn add @m00nsolutions/playwright-reporter --dev
-# or
-pnpm add @m00nsolutions/playwright-reporter --save-dev
+npm install --save-dev @m00nsolutions/playwright-reporter
 ```
 
 ## Quick Start
 
 ### 1. Get your API key
 
-1. Log in to [m00nreport.com](https://m00nreport.com)
-2. Navigate to your project settings
-3. Generate or copy your project API key
+In M00N Report, open **Project Settings -> API Keys** and copy the key. It starts with `m00n_` followed by 48 hex characters, and it identifies both the organization and the project, so nothing else needs configuring.
+
+Keep it out of the repository. In CI it belongs in a secret; locally, in an environment variable.
 
 ### 2. Configure Playwright
-
-Add the reporter to your `playwright.config.ts`:
 
 ```typescript
 import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
+  use: {
+    // Without these three, there is nothing for the reporter to upload
+    screenshot: 'only-on-failure',
+    video: 'retain-on-failure',
+    trace: 'retain-on-failure',
+  },
   reporter: [
-    ['list'], // Keep default console output
+    ['list'],
     ['@m00nsolutions/playwright-reporter', {
-      serverUrl: 'https://m00nreport.com',      // Or your self-hosted URL
-      apiKey: process.env.M00N_API_KEY,           // Your project API key
-      launch: 'Regression Suite',                  // Optional: run title
-      tags: ['smoke', 'regression'],               // Optional: tags
-      attributes: {                                // Optional: custom metadata
-        environment: 'staging',
-        branch: process.env.GIT_BRANCH,
-      },
+      serverUrl: 'https://m00nreport.com',  // or your own instance, root origin, no /api, no trailing slash
+      apiKey: process.env.M00N_API_KEY,
+      launch: 'Regression Suite',
     }],
   ],
 });
 ```
 
-### 3. Run your tests
+### 3. Run your tests, and check it worked
 
 ```bash
 npx playwright test
 ```
 
-That's it! Your test results will appear in the M00N Report dashboard in real-time.
+The reporter prints a summary at the end of every run, whether or not it reported anything:
 
-## Configuration Options
+```
+════════════════════════════════════════════════════════════
+[M00NReporter] Run Summary
+────────────────────────────────────────────────────────────
+  Run ID:       9f3c1a7e-4d21-4b8a-9e77-2c5b1d0a6f84
+  Tests:        24/24 reported
+  Steps:        318 collected
+  Attachments:  7
+```
+
+A real Run ID and a non-zero reported count mean the run reached the server, and it is already in the project's **Launches** list, filling in as tests finish. `Run ID: N/A` means the reporter disabled itself; the warning explaining why is above the summary, and [Troubleshooting](#troubleshooting) lists them.
+
+## Configuration
+
+Every option is passed in the reporter tuple. The reporter reads no environment variables of its own, so read them in `playwright.config.ts`, which is ordinary JavaScript.
 
 | Option | Type | Default | Description |
-|--------|------|---------|-------------|
+|---|---|---|---|
 | `serverUrl` | `string` | **required** | M00N Report URL. Without it the reporter disables itself and the run continues unreported. |
-| `apiKey` | `string` | **required** | Project API key. Identifies both organization and project, so never send a project id. |
-| `launch` | `string` | `'Run {date}'` | Title for this test run |
+| `apiKey` | `string` | **required** | Project API key. Identifies both organization and project. |
+| `launch` | `string` | `'Run {date}'` | Title for this run, shown on the launch card |
 | `tags` | `string[] \| string` | `[]` | Tags for the run. A comma-separated string works too. |
-| `attributes` | `object` | `{}` | Custom key-value metadata, merged over anything auto-detected from CI |
+| `attributes` | `object` | `{}` | Custom metadata, merged over anything auto-detected from CI. Anything you set here wins. |
 | `realtime` | `boolean` | `true` | Stream steps as they execute instead of only at test end |
-| `binaryAttachments` | `boolean` | `true` | Upload attachments as binary. Setting it `false` sends small files base64-encoded inside the results payload, which is slower and larger; files above the direct-upload threshold ignore it and upload separately either way. |
-| `enable` | `boolean` | `true` | Set `false` to turn the reporter off without removing it from the config |
+| `binaryAttachments` | `boolean` | `true` | Upload attachments as binary. `false` sends small files base64-encoded inside the results payload, which is slower and larger. |
+| `enable` | `boolean` | `true` | `false` turns the reporter off without removing it from the config |
 | `debug` | `boolean` | `false` | Log what the reporter is doing, including which upload path each attachment took |
 | `verbose` | `boolean` | `false` | Log timing and throughput, and print a performance summary at the end |
 | `logFile` | `string` | none | Also write structured events to this file |
 
-### Configuring from the environment
+## Attachments
 
-The reporter reads no environment variables of its own. `playwright.config.ts` is
-ordinary JavaScript, so read them there:
-
-```typescript
-['@m00nsolutions/playwright-reporter', {
-  serverUrl: process.env.M00N_SERVER_URL,
-  apiKey: process.env.M00N_API_KEY,
-  launch: process.env.M00N_LAUNCH,
-}]
-```
-
-CI metadata is the exception and needs no wiring: it is detected automatically,
-as described below.
-
-## CI/CD Auto-Detection
-
-The reporter **automatically detects** CI/CD environment variables from popular providers and includes them as run attributes. No configuration needed - just run your tests in CI and the dashboard will display branch, commit, build URL, and more.
-
-### Supported Providers
-
-| Provider | Detection Variable |
-|---|---|
-| **GitHub Actions** | `GITHUB_ACTIONS` |
-| **GitLab CI** | `GITLAB_CI` |
-| **Jenkins** | `JENKINS_URL` |
-| **Bitbucket Pipelines** | `BITBUCKET_PIPELINE_UUID` |
-| **Azure DevOps** | `TF_BUILD` |
-| **CircleCI** | `CIRCLECI` |
-| **Travis CI** | `TRAVIS` |
-
-### Auto-Detected Attributes
-
-The following attributes are automatically populated when running in a supported CI environment:
-
-| Attribute | Description | GitHub Actions | GitLab CI | Jenkins | Bitbucket | Azure DevOps | CircleCI | Travis CI |
-|---|---|---|---|---|---|---|---|---|
-| `branch` | Git branch | `GITHUB_REF_NAME` | `CI_COMMIT_REF_NAME` | `BRANCH_NAME` | `BITBUCKET_BRANCH` | `BUILD_SOURCEBRANCH` | `CIRCLE_BRANCH` | `TRAVIS_BRANCH` |
-| `commit` | Git commit SHA | `GITHUB_SHA` | `CI_COMMIT_SHA` | `GIT_COMMIT` | `BITBUCKET_COMMIT` | `BUILD_SOURCEVERSION` | `CIRCLE_SHA1` | `TRAVIS_COMMIT` |
-| `pipeline` | Pipeline/workflow name | `GITHUB_WORKFLOW` | `CI_PIPELINE_NAME` | `JOB_NAME` | - | `BUILD_DEFINITIONNAME` | `CIRCLE_WORKFLOW_JOB_NAME` | - |
-| `build_number` | Build number | `GITHUB_RUN_NUMBER` | `CI_PIPELINE_ID` | `BUILD_NUMBER` | `BITBUCKET_BUILD_NUMBER` | `BUILD_BUILDNUMBER` | `CIRCLE_BUILD_NUM` | `TRAVIS_BUILD_NUMBER` |
-| `build_url` | Link to build | Auto-composed | `CI_PIPELINE_URL` | `BUILD_URL` | Auto-composed | Auto-composed | `CIRCLE_BUILD_URL` | `TRAVIS_BUILD_WEB_URL` |
-| `trigger` | What triggered the build | `GITHUB_EVENT_NAME` | `CI_PIPELINE_SOURCE` | - | - | `BUILD_REASON` | - | `TRAVIS_EVENT_TYPE` |
-| `triggered_by` | User who triggered | `GITHUB_ACTOR` | `CI_GITLAB_USER_LOGIN` | - | - | - | `CIRCLE_USERNAME` | - |
-
-### Manual Override
-
-User-provided attributes always take precedence over auto-detected values. To override any auto-detected attribute, simply set it in the `attributes` config:
+Everything Playwright produces is uploaded: screenshots, videos, traces, and anything you attach yourself. They only exist if `use:` asks for them, which is why the Quick Start config sets all three.
 
 ```typescript
-reporter: [
-  ['@m00nsolutions/playwright-reporter', {
-    serverUrl: 'https://m00nreport.com',
-    apiKey: process.env.M00N_API_KEY,
-    attributes: {
-      branch: 'my-custom-branch',  // Overrides auto-detected branch
-      environment: 'staging',       // Custom attribute (not auto-detected)
-    },
-  }],
-],
+test('checkout rejects an expired card', async ({ page }) => {
+  const response = await page.request.get('/api/cart');
+
+  await test.info().attach('cart-state', {
+    body: JSON.stringify(await response.json(), null, 2),
+    contentType: 'application/json',
+  });
+
+  await test.info().attach('checkout-form', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  });
+});
 ```
 
-### Custom CI Variables
+`page.screenshot({ path })` writes a file to disk and Playwright never learns about it, so it does not become an attachment. Use `test.info().attach(...)`, or let `use: { screenshot }` capture failures for you.
 
-For unsupported CI providers or additional metadata, pass any key-value pairs via `attributes`:
+Large files are never buffered whole in your test process, and above a threshold they upload straight to storage rather than through the reporting service. Nothing to configure: the server advertises whether it supports direct upload and the reporter falls back automatically. Run with `debug: true` to see which path each file took.
+
+## Linking Tests to Cases
+
+A `caseId` annotation attaches the result to a manual test case, which is what turns a run into coverage rather than a list of green ticks. A `tags` annotation adds per-test tags on top of the run-level `tags` option.
 
 ```typescript
-attributes: {
-  build_url: process.env.MY_CI_BUILD_URL,
-  branch: process.env.MY_CI_BRANCH,
-  commit: process.env.MY_CI_COMMIT,
-  environment: 'production',
-  region: 'us-east-1',
-},
+test('checkout rejects an expired card', async ({ page }) => {
+  test.info().annotations.push({ type: 'caseId', description: '42' });
+  test.info().annotations.push({ type: 'tags', description: ['payments', 'smoke'] });
+
+  // ...
+});
 ```
 
-The dashboard recognizes these attribute keys and displays them: `branch`, `commit`, `pipeline`, `build_number`, `build_url`, `environment`, `trigger`.
+`caseId` is the case's internal id, not the `TC-42` number shown in the UI. Open the case in M00N Report and take the id from the address bar.
 
-In addition, `branch` and `triggered_by` are surfaced on each **launch card** in the Launches list - so you can see at a glance who triggered each run and from which branch without opening the details panel. Both are auto-detected from CI env vars (see the table above) and can be overridden via `attributes`.
+## CI Auto-Detection
 
-## Usage Examples
+Running in GitHub Actions, GitLab CI, Jenkins, Bitbucket Pipelines, Azure DevOps, CircleCI or Travis CI needs no configuration: branch, commit, pipeline, build number, build URL, trigger and who triggered it are detected and attached to the run. `branch` and `triggered_by` are shown directly on the launch card.
 
-### Basic Configuration
-
-```typescript
-reporter: [
-  ['@m00nsolutions/playwright-reporter', {
-    serverUrl: 'https://m00nreport.com',
-    apiKey: process.env.M00N_API_KEY,
-  }],
-],
-```
-
-### GitHub Actions Example
+Anything you put in `attributes` overrides a detected value, and any key you invent is passed through and displayed.
 
 ```yaml
 # .github/workflows/tests.yml
+name: Tests
+on: push
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm ci
+      - run: npx playwright install --with-deps
       - run: npx playwright test
         env:
           M00N_API_KEY: ${{ secrets.M00N_API_KEY }}
 ```
 
-The reporter will automatically capture `branch`, `commit`, `build_url`, `pipeline`, `build_number`, `trigger`, and `triggered_by` from GitHub Actions environment variables.
+## What Gets Sent
 
-### GitLab CI Example
+To `serverUrl` over HTTPS: test titles and file paths, step names and timings, error messages and stack traces, the CI attributes above, and the artifacts Playwright produced for the run.
 
-```yaml
-# .gitlab-ci.yml
-test:
-  script:
-    - npx playwright test
-  variables:
-    M00N_API_KEY: $M00N_API_KEY
-```
+Not sent: your source code, environment variables other than the CI attributes listed above, and the API key itself is never written to the log, including under `debug: true`.
 
-## Real-time Step Streaming
+## Troubleshooting
 
-When `realtime: true` (default), the reporter streams test steps to the dashboard as they execute. This allows you to:
+Every message below is printed by the reporter and prefixed `[M00NReporter]`. The run stays green in all of them, which is why the Run Summary is the thing to check.
 
-- Watch tests execute in real-time
-- See which step is currently running
-- Identify failures immediately without waiting for test completion
+| Message | Cause |
+|---|---|
+| `"apiKey" is required. Reporter disabled.` | The key never reached the config. In CI, most often a forked pull request: GitHub does not expose secrets to them, so `secrets.M00N_API_KEY` is an empty string. |
+| `"serverUrl" is required. Reporter disabled.` | The option is missing or the environment variable it reads is unset. |
+| `Server unavailable (URL). Reporter disabled` | `GET {serverUrl}/healthz` did not answer within 2 seconds. A wrong URL, or a proxy that forwards only `/api/*` and so never reaches `/healthz`. |
+| `Reporter disabled via enable: false` | Expected. `enable: false` is still in the config. |
+| `Attachment skipped: "name" (N MB) exceeds N MB limit` | A single file over 200 MB, or the run used up the attachment budget on your plan. |
 
-## Attachment Handling
+Nothing at all in the output means the reporter never loaded. Check that the tuple is in `reporter:` and that the package name is spelled in full.
 
-The reporter automatically uploads all Playwright attachments:
+## Known Limitations
 
-- **Screenshots** - Captured on failure or explicitly
-- **Videos** - When video recording is enabled
-- **Traces** - Playwright trace files for debugging
-- **Custom files** - Any files you attach in tests
-
-Files are never buffered whole in your test process, and files at or above 10 MB
-are uploaded **straight to storage** rather than through the reporting service.
-A Playwright trace is routinely over 100 MB, and sending those through the
-service was the single biggest source of load on it. Nothing to configure: the
-server advertises whether it supports direct upload, and the reporter falls back
-to uploading through the service whenever it does not, or whenever the direct
-upload fails. Run with `debug: true` to see which path each file took.
-
-Two limits apply. A single file over 200 MB is skipped with a warning, and each
-run has an attachment size budget set by your plan; when a run exceeds it the
-remaining attachments are skipped, again with a warning. Neither ever fails the
-test run.
-
-```typescript
-test('with attachments', async ({ page }) => {
-  // Screenshot on failure is automatic
-  
-  // Explicit screenshot
-  await page.screenshot({ path: 'screenshot.png' });
-  
-  // Custom attachment
-  await test.info().attach('api-response', {
-    body: JSON.stringify(response),
-    contentType: 'application/json',
-  });
-});
-```
-
-## License
-
-MIT License - see [LICENSE](LICENSE) for details.
+- **Sharding produces one run per shard.** Each `--shard` is a separate process constructing its own reporter, and there is no merge step, so four shards appear as four launches. Give each a distinct `launch` title, or report from an unsharded job.
+- **A reporting failure is always silent.** This is deliberate, and it means a misconfigured reporter and a working one produce the same green suite. The Run Summary is the only difference.
+- **Runs are not linked to releases.** The reporter reports a launch; attaching launches to a release is done in the app or over [MCP](https://m00nreport.com/documentation/mcp/quick-start).
 
 ## Support
 
@@ -258,3 +191,7 @@ MIT License - see [LICENSE](LICENSE) for details.
 - 📖 [Documentation](https://m00nreport.com/documentation/reporters/playwright)
 - 🐛 [Report Issues](https://github.com/m00nreport/playwright-reporter/issues)
 - 💬 [Community Discord](https://discord.gg/hzZvyVWS3Q)
+
+## License
+
+MIT License. See [LICENSE](https://github.com/m00nreport/playwright-reporter/blob/main/LICENSE).
