@@ -1,0 +1,64 @@
+{
+  "name": "@m00nsolutions/playwright-reporter",
+  "version": "1.0.11",
+  "description": "Official Playwright reporter for M00N Report, an AI-native test management platform - streams live steps, attachments, traces and retries into your test cases and releases.",
+  "main": "index.mjs",
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": "./index.mjs",
+      "require": "./index.cjs"
+    }
+  },
+  "files": [
+    "index.mjs",
+    "index.cjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "prepublishOnly": "npm test && echo 'Ready to publish @m00nsolutions/playwright-reporter'"
+  },
+  "keywords": [
+    "playwright",
+    "test",
+    "reporter",
+    "testing",
+    "m00n",
+    "m00nreport",
+    "test-reporting",
+    "dashboard",
+    "real-time",
+    "streaming",
+    "test-results",
+    "automation",
+    "e2e",
+    "end-to-end",
+    "test management",
+    "test case management",
+    "TMS",
+    "MCP"
+  ],
+  "author": "M00N Report",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/m00nreport/playwright-reporter.git"
+  },
+  "homepage": "https://m00nreport.com/documentation/reporters/playwright",
+  "bugs": {
+    "url": "https://github.com/m00nreport/playwright-reporter/issues"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "peerDependencies": {
+    "@playwright/test": ">=1.40.0"
+  },
+  "peerDependenciesMeta": {
+    "@playwright/test": {
+      "optional": false
+    }
+  }
+}
