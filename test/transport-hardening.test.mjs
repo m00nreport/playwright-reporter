@@ -5,7 +5,7 @@ import { writeFileSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import M00NReporter from '../index.mjs';
-import { startMockIngest, quietReporter, fakeTest } from './helpers/mock-ingest.mjs';
+import { startMockIngest, quietReporter, fakeTest } from '../test-helpers/mock-ingest.mjs';
 import { putPresignedFile } from '../src/http/put-presigned.mjs';
 
 /**

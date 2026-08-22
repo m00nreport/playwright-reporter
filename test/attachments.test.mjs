@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import M00NReporter from '../index.mjs';
-import { startMockIngest, quietReporter, fakeTest } from './helpers/mock-ingest.mjs';
+import { startMockIngest, quietReporter, fakeTest } from '../test-helpers/mock-ingest.mjs';
 
 /**
  * What happens when an attachment is not what the reporter expects.

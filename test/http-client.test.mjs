@@ -1,7 +1,7 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import M00NReporter from '../index.mjs';
-import { startMockIngest, quietReporter } from './helpers/mock-ingest.mjs';
+import { startMockIngest, quietReporter } from '../test-helpers/mock-ingest.mjs';
 import { putPresignedFile } from '../src/http/put-presigned.mjs';
 
 /**

@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import M00NReporter from '../index.mjs';
-import { startMockIngest, quietReporter, fakeTest, fakeResult } from './helpers/mock-ingest.mjs';
+import { startMockIngest, quietReporter, fakeTest, fakeResult } from '../test-helpers/mock-ingest.mjs';
 
 /**
  * Hooks arriving in an order the reporter did not expect, and what it says when
