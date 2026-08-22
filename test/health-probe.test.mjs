@@ -117,6 +117,7 @@ test('the documented liveness path is tried before the bare one', async () => {
 
   const r = reporter();
   await r.onBegin({}, suite);
+  await r.probeSettled;
 
   assert.ok(requests.includes('/api/ingest/health'), 'the contract path must be attempted');
   assert.equal(r.probeResult.ok, true);
@@ -131,6 +132,7 @@ test('/healthz still works as the fallback', async () => {
 
   const r = reporter();
   await r.onBegin({}, suite);
+  await r.probeSettled;
 
   assert.ok(requests.includes('/healthz'));
   assert.equal(r.probeResult.ok, true);

@@ -26,13 +26,45 @@ function hooksOf(target) {
     .sort();
 }
 
-test('the wrapper forwards every hook the reporter defines', () => {
+test('the wrapper defines every hook the reporter defines', () => {
   const wrapped = hooksOf(Wrapper);
   const defined = hooksOf(M00NReporter);
 
   const unforwarded = defined.filter((hook) => !wrapped.includes(hook));
   assert.deepEqual(unforwarded, [],
-    `these hooks exist on the class and are invisible to CommonJS users:\n  ${unforwarded.join('\n  ')}`);
+    `these hooks exist on the class and are invisible to CommonJS users: ${unforwarded.join(', ')}`);
+});
+
+test('and each one actually reaches the reporter, with its arguments', async () => {
+  // Names alone prove nothing: a wrapper whose bodies are empty passes the test
+  // above and reports not one test. Each hook is replaced with a recorder and
+  // then called through the wrapper.
+  const wrapper = new Wrapper({ serverUrl: 'http://127.0.0.1:1', apiKey: 'm00n_test_key' });
+  await wrapper._ensureReady();
+
+  const hooks = hooksOf(M00NReporter);
+  const calls = [];
+  for (const hook of hooks) {
+    wrapper.reporter[hook] = (...args) => { calls.push([hook, args]); };
+  }
+
+  const first = { marker: 'a' };
+  const second = { marker: 'b' };
+  for (const hook of hooks) {
+    await wrapper[hook](first, second);
+  }
+
+  const reached = calls.map(([hook]) => hook).sort();
+  const missing = hooks.filter((hook) => !reached.includes(hook));
+  assert.deepEqual(missing, [],
+    `called on the wrapper and never arrived: ${missing.join(', ')}`);
+  for (const [hook, args] of calls) {
+    assert.equal(args[0], first, `${hook} lost its first argument`);
+    // onEnd takes one argument in Playwright's API; the rest take at least two.
+    if (M00NReporter.prototype[hook].length >= 2) {
+      assert.equal(args[1], second, `${hook} lost its second argument`);
+    }
+  }
 });
 
 test('the reporter actually defines the hooks Playwright calls', () => {

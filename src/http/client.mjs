@@ -14,6 +14,53 @@ import crypto from 'crypto';
 
 import { PERMANENT_ERROR_CODES, STREAM_UPLOAD_TIMEOUT } from '../constants.mjs';
 
+/**
+ * Reads a 2xx body.
+ *
+ * A body that is not JSON is a healthy answer we have no fields for, so it
+ * becomes { ok: true }. A body that could not be READ - a connection dropped
+ * mid-stream - is a failure, and treating it as success is how a run gets a
+ * confirmation the server never sent.
+ */
+async function readJson(response) {
+  let text;
+  try {
+    text = await response.text();
+  } catch (err) {
+    return { error: `response body not received: ${err.message || 'read failed'}` };
+  }
+  if (!text) return { ok: true };
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { ok: true };
+  }
+}
+
+/**
+ * Makes a value safe inside a quoted multipart header parameter.
+ *
+ * An attachment name comes from the user's test, so it holds whatever a
+ * filesystem allows. A quote ends the parameter early and the rest is parsed as
+ * further parameters; a CR or LF ends the header, and everything after it is
+ * read as body. Either way the attachment is lost, and the request can be
+ * refused whole, taking the well-named attachments batched with it.
+ */
+function escapeHeaderValue(value) {
+  return String(value ?? '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/["\\]/g, '\\$&');
+}
+
+/**
+ * A Content-Type we are willing to put in a header. Anything that is not a
+ * plain type/subtype token becomes the generic one rather than being trusted.
+ */
+function safeContentType(value) {
+  const type = String(value ?? '').trim();
+  return /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : 'application/octet-stream';
+}
+
 export class HttpClient {
   constructor(baseUrl, options = {}) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
@@ -55,10 +102,12 @@ export class HttpClient {
           headers,
           body: JSON.stringify(body),
           signal: controller.signal,
+          // The ingest API never redirects. Following one would let it choose
+          // where this request's X-API-Key header is delivered, because Node
+          // keeps custom headers across a cross-origin redirect.
+          redirect: 'error',
           keepalive: true,
         });
-        
-        clearTimeout(timeoutId);
         
         if (response.ok) {
           const duration = endTiming(bodySize);
@@ -73,11 +122,14 @@ export class HttpClient {
             status: response.status,
             attempt,
           });
-          return await response.json().catch(() => ({ ok: true }));
+          const parsed = await readJson(response);
+          clearTimeout(timeoutId);
+          return parsed;
         }
         
         // Check for permanent errors (don't retry)
         const errorData = await response.json().catch(() => ({}));
+        clearTimeout(timeoutId);
         if (PERMANENT_ERROR_CODES.has(errorData.code)) {
           endTiming(0);
           return { error: errorData.code, code: errorData.code, permanent: true, ...errorData };
@@ -196,7 +248,7 @@ export class HttpClient {
         for (const [name, value] of Object.entries(fields)) {
           parts.push(
             `--${boundary}\r\n`,
-            `Content-Disposition: form-data; name="${name}"\r\n\r\n`,
+            `Content-Disposition: form-data; name="${escapeHeaderValue(name)}"\r\n\r\n`,
             `${value}\r\n`
           );
         }
@@ -205,8 +257,8 @@ export class HttpClient {
         for (const file of files) {
           parts.push(
             `--${boundary}\r\n`,
-            `Content-Disposition: form-data; name="file"; filename="${file.name}"\r\n`,
-            `Content-Type: ${file.contentType}\r\n\r\n`
+            `Content-Disposition: form-data; name="file"; filename="${escapeHeaderValue(file.name)}"\r\n`,
+            `Content-Type: ${safeContentType(file.contentType)}\r\n\r\n`
           );
           parts.push(file.buffer);
           parts.push('\r\n');
@@ -229,9 +281,11 @@ export class HttpClient {
           headers,
           body,
           signal: controller.signal,
+          // The ingest API never redirects. Following one would let it choose
+          // where this request's X-API-Key header is delivered, because Node
+          // keeps custom headers across a cross-origin redirect.
+          redirect: 'error',
         });
-        
-        clearTimeout(timeoutId);
         
         if (response.ok) {
           const duration = endTiming(totalSize);
@@ -248,10 +302,13 @@ export class HttpClient {
             status: response.status,
             attempt,
           });
-          return await response.json().catch(() => ({ ok: true }));
+          const parsed = await readJson(response);
+          clearTimeout(timeoutId);
+          return parsed;
         }
         
         const errorData = await response.json().catch(() => ({}));
+        clearTimeout(timeoutId);
         
         // Check for permanent errors (don't retry)
         if (PERMANENT_ERROR_CODES.has(errorData.code)) {
@@ -343,14 +400,14 @@ export class HttpClient {
         for (const [name, value] of Object.entries(fields)) {
           headerParts.push(
             `--${boundary}\r\n`,
-            `Content-Disposition: form-data; name="${name}"\r\n\r\n`,
+            `Content-Disposition: form-data; name="${escapeHeaderValue(name)}"\r\n\r\n`,
             `${value}\r\n`
           );
         }
         headerParts.push(
           `--${boundary}\r\n`,
-          `Content-Disposition: form-data; name="file"; filename="${filename}"\r\n`,
-          `Content-Type: ${contentType}\r\n\r\n`
+          `Content-Disposition: form-data; name="file"; filename="${escapeHeaderValue(filename)}"\r\n`,
+          `Content-Type: ${safeContentType(contentType)}\r\n\r\n`
         );
         const headerBuffer = Buffer.from(headerParts.join(''));
         
@@ -391,10 +448,12 @@ export class HttpClient {
           headers,
           body: Readable.toWeb(combinedStream),
           signal: controller.signal,
+          // The ingest API never redirects. Following one would let it choose
+          // where this request's X-API-Key header is delivered, because Node
+          // keeps custom headers across a cross-origin redirect.
+          redirect: 'error',
           duplex: 'half', // Required for streaming request body
         });
-        
-        clearTimeout(timeoutId);
         
         if (response.ok) {
           const duration = endTiming(fileSize);
@@ -411,10 +470,13 @@ export class HttpClient {
             status: response.status,
             attempt,
           });
-          return await response.json().catch(() => ({ ok: true }));
+          const parsed = await readJson(response);
+          clearTimeout(timeoutId);
+          return parsed;
         }
         
         const errorData = await response.json().catch(() => ({}));
+        clearTimeout(timeoutId);
         
         // Check for permanent errors (don't retry)
         if (PERMANENT_ERROR_CODES.has(errorData.code)) {

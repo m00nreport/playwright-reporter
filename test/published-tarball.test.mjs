@@ -98,6 +98,26 @@ test('no test file rides along into the tarball', () => {
   assert.deepEqual(tests, [], `test files must not be published:\n  ${tests.join('\n  ')}`);
 });
 
+test('the tarball holds nothing beyond what a consumer needs', () => {
+  // The direction that normally goes wrong: something new appears in the
+  // package and nobody notices until it is on npm. Every shipped path must
+  // match one of these, so a new one has to be added here deliberately.
+  const allowed = [
+    /^index\.mjs$/,
+    /^index\.cjs$/,
+    /^package\.json$/,
+    /^README\.md$/,
+    /^LICENSE$/,
+    /^SECURITY\.md$/,
+    /^src[\\/].+\.mjs$/,
+  ];
+
+  const unexpected = [...tarballContents()].filter((file) => !allowed.some((rule) => rule.test(file)));
+
+  assert.deepEqual(unexpected, [],
+    `these would be published and are not on the allowlist: ${unexpected.join(', ')}`);
+});
+
 test('the graph walk actually found something', () => {
   // A regex that stops matching would make every assertion above pass over an
   // empty set. index.cjs imports index.mjs, so the floor is two files.

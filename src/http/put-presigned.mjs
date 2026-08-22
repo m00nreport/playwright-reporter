@@ -32,6 +32,10 @@ export async function putPresignedFile(absoluteUrl, filePath, contentType, size,
         },
         body: Readable.toWeb(fileStream),
         signal: controller.signal,
+        // Not followed. A redirect is not a legitimate answer to a PUT, and
+        // following one would move the file wherever the presigned URL's host
+        // says.
+        redirect: 'manual',
         duplex: 'half',
       });
       clearTimeout(timeoutId);

@@ -172,8 +172,16 @@ test('every large file still arrives', async () => {
 
   await reporter.attachmentUploader.uploadAttachmentsWithBackpressure(reporter.runId, collector.testId, large);
 
-  const uploaded = mock.countOf('/attachment/stream') + mock.countOf('/attachment/presign');
-  assert.ok(uploaded >= 6, `expected 6 uploads, saw ${uploaded}`);
+  // Distinct FILES, not request count: six uploads of one file would satisfy a
+  // count, and dropping five while retrying one is exactly the failure this
+  // test exists to catch.
+  const names = mock.requests
+    .filter((q) => q.url.includes('/attachment/stream'))
+    .map((q) => (/filename="([^"]*)"/.exec(q.rawBody || '') || [])[1])
+    .filter(Boolean);
+
+  assert.equal(new Set(names).size, 6,
+    `expected 6 distinct files, saw ${new Set(names).size}: ${[...new Set(names)].join(', ')}`);
 });
 
 // ------------------------------------------------------------- the run latch
