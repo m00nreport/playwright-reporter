@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "test": "node --test \"test/**/*.test.mjs\"",
-    "prepublishOnly": "npm test && echo 'Ready to publish @m00nsolutions/playwright-reporter'"
+    "prepublishOnly": "npm test"
   },
   "keywords": [
     "playwright",
