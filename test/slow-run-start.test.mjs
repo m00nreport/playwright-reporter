@@ -121,3 +121,38 @@ test('a run that never starts still reports nothing rather than something wrong'
   assert.equal(mock.countOf('/test/complete'), 0,
     'there is no run to report into');
 });
+
+test('a step recorded before run/start answers is not streamed with a null run id', async () => {
+  // The live view cannot place an event without a run id, and the ingest
+  // contract types runId as a string. The step is not lost: it is in the
+  // collector and travels with test/complete. Only its live preview is skipped.
+  mock.hold('/run/start', 300);
+
+  const r = quietReporter(M00NReporter, mock, { realtime: true });
+  await runOneTest(r, { steps: ['early one', 'early two'] });
+
+  const streamed = mock.requests.filter((q) => q.url.includes('/steps/stream'));
+  const nullRunIds = streamed.flatMap((q) => (q.body?.items || []).filter((item) => !item.runId));
+
+  assert.deepEqual(nullRunIds, [],
+    `${nullRunIds.length} step events were streamed without a run id`);
+
+  const completes = mock.requests.filter((q) => q.url.includes('/test/complete'));
+  assert.deepEqual((completes[0].body.steps || []).map((step) => step.title), ['early one', 'early two'],
+    'and the steps themselves still arrive with the result');
+});
+
+test('run/start is the first thing the server hears', async () => {
+  // A stream event arriving first is what the conformance suite calls
+  // RUN_START_FIRST, and it fails the moment a step is streamed before the run
+  // exists.
+  mock.hold('/run/start', 200);
+
+  const r = quietReporter(M00NReporter, mock, { realtime: true });
+  await runOneTest(r, { steps: ['early'] });
+
+  // The first POST, which is what the conformance invariant looks at: the
+  // health probe is a GET and does not count.
+  const firstPost = mock.requests.find((q) => q.method === 'POST');
+  assert.match(firstPost.url, /\/run\/start/, `the first POST was ${firstPost.url}`);
+});
