@@ -1721,6 +1721,12 @@ export default class M00NReporter {
 
   async onBegin(config, rootSuite) {
     if (this.disabled) return;
+
+    // Created on the FIRST line, before anything that can yield. onTestBegin can
+    // be reached in the same tick this is called, and a promise assigned further
+    // down is undefined at exactly the moment it is needed - which is the whole
+    // scenario this exists for: a fast first test against a slow run/start.
+    this._runStartPromise = new Promise((resolve) => { this._runStartReady = resolve; });
     
     // Wrap entire onBegin in try-catch to ensure test run continues even if reporter fails
     try {
@@ -1757,10 +1763,6 @@ export default class M00NReporter {
         attributes,
       });
       
-      // Held so onTestBegin can wait on it instead of dropping a test that
-      // finished first. Assigned before the await, which is the point.
-      this._runStartPromise = runStartPromise;
-
       const [healthResult, resp] = await Promise.all([healthCheckPromise, runStartPromise]);
       
       // Track run start timing
@@ -1781,10 +1783,12 @@ export default class M00NReporter {
           this.log('warn', `Failed to start run: ${resp.error}. Reporter disabled - tests will continue without reporting.`);
         }
         this.disabled = true;
+        this._runStartReady?.();
         return;
       }
       
       this.runId = resp.runId;
+      this._runStartReady?.();
 
       // Direct-to-storage upload capability. Absent on an older server, which is
       // indistinguishable from "off" and degrades to the streaming path either way.
@@ -1814,6 +1818,11 @@ export default class M00NReporter {
       // Catch any unexpected errors during initialization
       this.log('warn', `Reporter initialization failed: ${err.message}. Tests will continue without reporting.`);
       this.disabled = true;
+    } finally {
+      // In a finally, not in the catch. Anything waiting on run/start must be
+      // released on EVERY exit from this function, and a reporter that hangs a
+      // user's suite is a worse failure than one that drops a test.
+      this._runStartReady?.();
     }
   }
 
