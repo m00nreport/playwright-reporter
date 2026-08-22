@@ -56,6 +56,31 @@ const MAX_GLOBAL_UPLOAD_CONCURRENCY = 15;
 // path every concurrent large upload costs the server real memory.
 const MAX_LARGE_UPLOAD_CONCURRENCY = 3;
 
+// Errors no retry can fix. One set, checked in one way, because the same list was
+// written out three times and had already drifted: INVALID_API_KEY_FORMAT is a
+// code the ingest service really sends and was in none of the three copies, so a
+// malformed key cost three attempts and two backoff sleeps on every call for the
+// whole suite.
+//
+// Read off services/ingest rather than copied from a sibling reporter.
+// PROJECT_NOT_FOUND is kept although the current service never sends it: an older
+// self-hosted deployment might, and a code that costs nothing to carry is cheaper
+// than the retry storm its absence would cause.
+const PERMANENT_ERROR_CODES = new Set([
+  'PROJECT_NOT_FOUND',
+  'API_KEY_REQUIRED',
+  'INVALID_API_KEY',
+  'INVALID_API_KEY_FORMAT',
+  'SUBSCRIPTION_INACTIVE',
+  'RUN_ACCESS_DENIED',
+  'RUN_NOT_FOUND',
+  'RUN_NOT_ACTIVE',
+  'ATTACHMENT_TOO_LARGE',
+  'RUN_ATTACHMENT_LIMIT_EXCEEDED',
+  'PRESIGN_BINDING_UNKNOWN',
+  'UPLOAD_NOT_FOUND',
+]);
+
 // How long to let a direct PUT run before giving up and using the fallback.
 //
 // Both outcomes end in the same place - the file is uploaded through the ingest
@@ -656,7 +681,7 @@ class HttpClient {
         
         // Check for permanent errors (don't retry)
         const errorData = await response.json().catch(() => ({}));
-        if (['PROJECT_NOT_FOUND', 'API_KEY_REQUIRED', 'INVALID_API_KEY', 'RUN_ATTACHMENT_LIMIT_EXCEEDED', 'ATTACHMENT_TOO_LARGE', 'PRESIGN_BINDING_UNKNOWN', 'UPLOAD_NOT_FOUND'].includes(errorData.code)) {
+        if (PERMANENT_ERROR_CODES.has(errorData.code)) {
           endTiming(0);
           return { error: errorData.code, code: errorData.code, permanent: true, ...errorData };
         }
@@ -832,7 +857,7 @@ class HttpClient {
         const errorData = await response.json().catch(() => ({}));
         
         // Check for permanent errors (don't retry)
-        if (['RUN_ATTACHMENT_LIMIT_EXCEEDED', 'PROJECT_NOT_FOUND', 'API_KEY_REQUIRED', 'INVALID_API_KEY', 'ATTACHMENT_TOO_LARGE', 'PRESIGN_BINDING_UNKNOWN', 'UPLOAD_NOT_FOUND'].includes(errorData.code)) {
+        if (PERMANENT_ERROR_CODES.has(errorData.code)) {
           endTiming(0);
           return { error: errorData.code, code: errorData.code, permanent: true, ...errorData };
         }
@@ -995,7 +1020,7 @@ class HttpClient {
         const errorData = await response.json().catch(() => ({}));
         
         // Check for permanent errors (don't retry)
-        if (['RUN_ATTACHMENT_LIMIT_EXCEEDED', 'PROJECT_NOT_FOUND', 'API_KEY_REQUIRED', 'INVALID_API_KEY', 'ATTACHMENT_TOO_LARGE', 'PRESIGN_BINDING_UNKNOWN', 'UPLOAD_NOT_FOUND'].includes(errorData.code)) {
+        if (PERMANENT_ERROR_CODES.has(errorData.code)) {
           endTiming(0);
           return { error: errorData.code, code: errorData.code, permanent: true, ...errorData };
         }
@@ -1732,6 +1757,10 @@ export default class M00NReporter {
         attributes,
       });
       
+      // Held so onTestBegin can wait on it instead of dropping a test that
+      // finished first. Assigned before the await, which is the point.
+      this._runStartPromise = runStartPromise;
+
       const [healthResult, resp] = await Promise.all([healthCheckPromise, runStartPromise]);
       
       // Track run start timing
@@ -1789,7 +1818,18 @@ export default class M00NReporter {
   }
 
   async onTestBegin(test, result) {
-    if (this.disabled || !this.runId) return;
+    // Deliberately NOT gated on runId. This used to return early while run/start
+    // was in flight, and a test that finished first was lost whole, with its
+    // attachments: no collector was created, so onTestEnd found none and gave up.
+    // Observed live - a 103 ms first test against a 562 ms run/start lost all five
+    // of its attachments while Playwright reported "2 passed" and exited 0. A fast
+    // first test on a link slower than the suite is the ordinary shape of a CI
+    // runner in another region.
+    //
+    // Everything up to the collector must happen BEFORE this function yields,
+    // because Playwright does not await it and onTestEnd can arrive first. Only
+    // the network call waits.
+    if (this.disabled) return;
     
     // Wrap in try-catch to ensure test processing never crashes the test run
     try {
@@ -1842,6 +1882,20 @@ export default class M00NReporter {
       
       this.collectors.set(collectorKey, collector);
       
+      this.stats.testsStarted++;
+
+      // Everything above is synchronous, so the collector is in place before this
+      // function can yield. Only the network call may wait for run/start.
+      if (!this.runId && this._runStartPromise) {
+        try {
+          await this._runStartPromise;
+        } catch {
+          // onBegin has already reported whatever went wrong
+        }
+      }
+      if (this.disabled || !this.runId) return;
+      collector.runId = this.runId;
+
       // FIRE-AND-FORGET test/start - no waiting for response!
       // The server will create the test row, but we don't need to wait
       // Steps can be streamed immediately using the client-generated testId
@@ -1853,8 +1907,6 @@ export default class M00NReporter {
         retry: collector.retry,
         startedAt: collector.startedAt,
       });
-      
-      this.stats.testsStarted++;
     } catch (err) {
       // Catch ALL errors to ensure test run continues
       this.addError(`Test begin error: ${err.message}`);
@@ -2281,6 +2333,13 @@ export default class M00NReporter {
   }
 
   async onEnd(result) {
+    // Idempotent. Playwright normally calls this once, but a custom runner, a
+    // watch-mode restart or a second reporter wrapper can call it again, and the
+    // cost of not guarding it is a duplicate run/end and a duplicate summary -
+    // both of which read as a bug in the reporter rather than in the caller.
+    if (this._ended) return;
+    this._ended = true;
+
     // Always print summary at the end, even if disabled
     const printSummaryOnExit = () => {
       try {
