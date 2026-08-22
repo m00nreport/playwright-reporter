@@ -5,8 +5,18 @@
 // than methods. `state` is the reporter itself; it is passed rather than
 // imported so this file has no dependency on the class.
 
-export function writePerformanceReport(state) {
-  if (!state.fileLogger?.enabled) return;
+/**
+ * One latency line. The file report carries p50 and the terminal summary does
+ * not, because the terminal is skimmed and the file is read.
+ */
+function formatStats(stats, { withMedian = false } = {}) {
+  if (!stats) return 'N/A';
+  const median = withMedian ? ` p50=${stats.p50}` : '';
+  return `n=${stats.count} min=${stats.min} avg=${stats.avg}${median} p90=${stats.p90} p99=${stats.p99} max=${stats.max}`;
+}
+
+export function writePerformanceReport(fileLogger, state) {
+  if (!fileLogger?.enabled) return;
   
   const perf = state.perfTracker.generateReport();
   if (!perf) return;
@@ -41,16 +51,11 @@ export function writePerformanceReport(state) {
   if (perf.latencies.runStart) lines.push(`Run start: ${perf.latencies.runStart}`);
   if (perf.latencies.runEnd) lines.push(`Run end: ${perf.latencies.runEnd}`);
   
-  const formatStats = (stats) => {
-    if (!stats) return 'N/A';
-    return `n=${stats.count} min=${stats.min} avg=${stats.avg} p50=${stats.p50} p90=${stats.p90} p99=${stats.p99} max=${stats.max}`;
-  };
-  
-  if (perf.latencies.httpPost) lines.push(`HTTP POST: ${formatStats(perf.latencies.httpPost)}`);
-  if (perf.latencies.httpMultipart) lines.push(`Multipart: ${formatStats(perf.latencies.httpMultipart)}`);
-  if (perf.latencies.httpStream) lines.push(`Stream: ${formatStats(perf.latencies.httpStream)}`);
-  if (perf.latencies.attachmentRead) lines.push(`Attachment read: ${formatStats(perf.latencies.attachmentRead)}`);
-  if (perf.latencies.testComplete) lines.push(`Test complete: ${formatStats(perf.latencies.testComplete)}`);
+  if (perf.latencies.httpPost) lines.push(`HTTP POST: ${formatStats(perf.latencies.httpPost, { withMedian: true })}`);
+  if (perf.latencies.httpMultipart) lines.push(`Multipart: ${formatStats(perf.latencies.httpMultipart, { withMedian: true })}`);
+  if (perf.latencies.httpStream) lines.push(`Stream: ${formatStats(perf.latencies.httpStream, { withMedian: true })}`);
+  if (perf.latencies.attachmentRead) lines.push(`Attachment read: ${formatStats(perf.latencies.attachmentRead, { withMedian: true })}`);
+  if (perf.latencies.testComplete) lines.push(`Test complete: ${formatStats(perf.latencies.testComplete, { withMedian: true })}`);
   lines.push('');
   
   lines.push('=== Memory (MB) ===');
@@ -87,7 +92,7 @@ export function writePerformanceReport(state) {
     memory: perf.memory,
   }, null, 2));
   
-  state.fileLogger.writeReport('PERFORMANCE SUMMARY', lines.join('\n'));
+  fileLogger.writeReport('PERFORMANCE SUMMARY', lines.join('\n'));
 }
 
 export function printSummary(state) {
@@ -143,11 +148,6 @@ export function printSummary(state) {
       if (perf.latencies.runEnd) {
         console.log(`    Run end:          ${perf.latencies.runEnd}`);
       }
-      
-      const formatStats = (stats) => {
-        if (!stats) return 'N/A';
-        return `n=${stats.count} min=${stats.min} avg=${stats.avg} p90=${stats.p90} p99=${stats.p99} max=${stats.max}`;
-      };
       
       if (perf.latencies.httpPost) {
         console.log(`    HTTP POST:        ${formatStats(perf.latencies.httpPost)}`);

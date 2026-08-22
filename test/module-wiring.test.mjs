@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync, mkdtempSync, existsSync, readFileSync as read } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { FileLogger } from '../src/file-logger.mjs';
@@ -88,10 +88,13 @@ test('a disabled file logger writes nothing and does not throw', async () => {
   assert.equal(existsSync(file), false, 'nothing should be written when logging is off');
 });
 
-test('a semaphore constructed with no limit still admits work', () => {
-  // The default argument referenced a constant this module does not import, so
-  // constructing one without an explicit limit threw a ReferenceError.
-  assert.doesNotThrow(() => new UploadSemaphore());
+test('a semaphore with no limit says so, rather than silently becoming one', () => {
+  // A concurrency limiter that quietly admits everything is the worst way for
+  // this class to fail, so the absence of a limit is stated rather than left as
+  // an undefined comparison that happens to be false.
+  const semaphore = new UploadSemaphore();
+
+  assert.equal(semaphore.max, Infinity);
 });
 
 test('a semaphore admits up to its limit and queues the rest', async () => {
@@ -112,4 +115,55 @@ test('a semaphore admits up to its limit and queues the rest', async () => {
 
   semaphore.release();
   semaphore.release();
+});
+
+test('no module in src imports something it does not use', () => {
+  // The other direction of the scan above. The split copied one import block
+  // into several files, and an import that no longer resolves to a use is the
+  // first thing that misleads a reader about what a module depends on.
+  const problems = [];
+
+  for (const file of modules(srcRoot)) {
+    const source = readFileSync(file, 'utf8');
+    const lines = source.split('\n');
+    const lastImport = lines.reduce((last, line, i) => (line.startsWith('import ') ? i : last), -1);
+    if (lastImport < 0) continue;
+    const importBlock = lines.slice(0, lastImport + 1).join('\n');
+    const body = lines.slice(lastImport + 1).join('\n');
+
+    for (const match of importBlock.matchAll(/^import\s+(?:(\w+)|\{([^}]*)\})\s+from/gm)) {
+      const names = match[1] ? [match[1]] : match[2].split(',').map((n) => n.trim()).filter(Boolean);
+      for (const name of names) {
+        if (!new RegExp(`\\b${name}\\b`).test(body)) {
+          problems.push(`${file.slice(srcRoot.length + 1)} imports ${name} and never uses it`);
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(problems, [], problems.join('\n  '));
+});
+
+test('nothing under src imports the reporter, so the graph cannot cycle', () => {
+  // The layering the split is built on: every arrow points down. The one place
+  // a cycle could appear is a module reaching back to the reporter for its
+  // logger, which is why log and addError are passed in as callbacks.
+  const offenders = modules(srcRoot)
+    .filter((file) => !file.endsWith(`${sep}reporter.mjs`))
+    .filter((file) => /from\s+['"][^'"]*reporter\.mjs['"]/.test(readFileSync(file, 'utf8')))
+    .map((file) => file.slice(srcRoot.length + 1));
+
+  assert.deepEqual(offenders, [], `these import the reporter: ${offenders.join(', ')}`);
+});
+
+test('the presigned PUT has exactly one caller', () => {
+  // It sits outside HttpClient so that every request the client makes carries
+  // the API key, without exception. A second caller is how that becomes an
+  // exception again.
+  const importers = modules(srcRoot)
+    .filter((file) => /from\s+['"][^'"]*put-presigned\.mjs['"]/.test(readFileSync(file, 'utf8')))
+    .map((file) => file.slice(srcRoot.length + 1));
+
+  assert.deepEqual(importers, [`attachment-uploader.mjs`],
+    `expected only the uploader to import it, got: ${importers.join(', ')}`);
 });

@@ -6,20 +6,11 @@
 // run, is expressed by where `disabled` is set. Splitting the hooks apart would
 // put those writes in different files and make that rule unreadable.
 
-import fs from 'fs';
-import path from 'path';
 import crypto from 'crypto';
-import { fileURLToPath } from 'url';
 
 import {
-  MAX_ATTACHMENT_SIZE,
-  LARGE_FILE_THRESHOLD,
   MAX_GLOBAL_UPLOAD_CONCURRENCY,
   MAX_LARGE_UPLOAD_CONCURRENCY,
-  PERMANENT_ERROR_CODES,
-  directPutTimeoutMs,
-  UPLOAD_TIMEOUT,
-  STREAM_UPLOAD_TIMEOUT,
   END_UPLOAD_WAIT_TIMEOUT,
 } from './constants.mjs';
 import { UploadSemaphore } from './upload-semaphore.mjs';
@@ -33,9 +24,7 @@ import {
   getFilePath,
   getTestKey,
   getCollectorKey,
-  stripAnsi,
 } from './util.mjs';
-import { putPresignedFile } from './http/put-presigned.mjs';
 import { HttpClient } from './http/client.mjs';
 import { TestCollector } from './test-collector.mjs';
 import { printSummary, writePerformanceReport } from './summary.mjs';
@@ -122,15 +111,14 @@ export default class M00NReporter {
     // Global semaphore to limit concurrent attachment uploads
     // Prevents server/MinIO overload with high parallelism
     this.uploadSemaphore = new UploadSemaphore(MAX_GLOBAL_UPLOAD_CONCURRENCY);
-    // Large files take ONLY this one, not both, so the two limits are independent.
-    this.largeUploadSemaphore = new UploadSemaphore(MAX_LARGE_UPLOAD_CONCURRENCY);
     
     this.attachmentUploader = new AttachmentUploader({
       http: this.http,
       uploadSemaphore: this.uploadSemaphore,
-      largeUploadSemaphore: this.largeUploadSemaphore,
+      // Large files take ONLY this one, not both, so the two limits are independent.
+      largeUploadSemaphore: new UploadSemaphore(MAX_LARGE_UPLOAD_CONCURRENCY),
       fileLogger: this.fileLogger,
-      directUploadMinBytes: LARGE_FILE_THRESHOLD,
+      perfTracker: this.perfTracker,
       debug: this.debug,
       verbose: this.verbose,
       log: (level, ...args) => this.log(level, ...args),
@@ -206,7 +194,7 @@ export default class M00NReporter {
    * published contract, and the one that survives a proxy forwarding only /api/*.
    */
   async probeHealth() {
-    const base = String(this.opts.serverUrl || '').replace(/[/]+$/, '');
+    const base = this.http.baseUrl;
     for (const path of ['/api/ingest/health', '/healthz']) {
       try {
         const resp = await fetch(`${base}${path}`, {
@@ -295,15 +283,11 @@ export default class M00NReporter {
 
       // Direct-to-storage upload capability. Absent on an older server, which is
       // indistinguishable from "off" and degrades to the streaming path either way.
-      this.directUpload = resp.directUpload === true;
+      const directUpload = resp.directUpload === true;
       // Clamped to our own threshold: only attachments classified as large keep a
       // file path, and presign needs a file on disk. A smaller server value would
       // select ones that exist only as an in-memory buffer.
-      this.directUploadMinBytes = Math.max(
-        Number(resp.directUploadMinBytes) || LARGE_FILE_THRESHOLD,
-        LARGE_FILE_THRESHOLD
-      );
-      this.attachmentUploader.setDirectUpload(this.directUpload, this.directUploadMinBytes);
+      this.attachmentUploader.setDirectUpload(directUpload, resp.directUploadMinBytes);
       this.perfTracker.snapshotMemory('run_started');
       
       // Log to file
@@ -526,7 +510,7 @@ export default class M00NReporter {
       const payload = collector.buildPayload(result, this.binaryAttachments);
       
       // Send test completion report and AWAIT it directly with extended timeout
-      const resp = await this.http.post('/api/ingest/v2/test/complete', payload, { timeout: 60000 });
+      const resp = await this.http.post('/api/ingest/v2/test/complete', payload);
       
       if (resp.error) {
         this.addError(`Failed to report test ${collector.testId}: ${resp.error}`);
@@ -828,7 +812,7 @@ export default class M00NReporter {
       
       // Write final performance report to file
       try {
-        writePerformanceReport(this);
+        writePerformanceReport(this.fileLogger, this);
       } catch (e) {
         // Ignore perf report errors
       }

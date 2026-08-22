@@ -10,10 +10,9 @@
 // branches.
 
 import fs from 'fs';
-import path from 'path';
 import crypto from 'crypto';
 
-import { PERMANENT_ERROR_CODES, UPLOAD_TIMEOUT, STREAM_UPLOAD_TIMEOUT } from '../constants.mjs';
+import { PERMANENT_ERROR_CODES, STREAM_UPLOAD_TIMEOUT } from '../constants.mjs';
 
 export class HttpClient {
   constructor(baseUrl, options = {}) {
@@ -320,7 +319,7 @@ export class HttpClient {
   // Uses the /api/ingest/v2/attachment/stream endpoint
   async postStreamFile(path, fields, filePath, filename, contentType, options = {}) {
     const url = `${this.baseUrl}${path}`;
-    const timeout = options.timeout || 300000; // 5 min timeout for large files
+    const timeout = options.timeout || STREAM_UPLOAD_TIMEOUT; // 5 min timeout for large files
     const maxRetries = options.noRetry ? 1 : this.maxRetries;
     
     // Start timing

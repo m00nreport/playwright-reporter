@@ -23,19 +23,40 @@ export class AttachmentUploader {
     this.uploadSemaphore = deps.uploadSemaphore;
     this.largeUploadSemaphore = deps.largeUploadSemaphore;
     this.fileLogger = deps.fileLogger;
+    this.perfTracker = deps.perfTracker;
     this.debug = deps.debug;
     this.verbose = deps.verbose;
     this.log = deps.log;
     this.addError = deps.addError;
     this.limitReached = false;
     this.directUpload = false;
-    this.directUploadMinBytes = deps.directUploadMinBytes;
+    this.directUploadMinBytes = LARGE_FILE_THRESHOLD;
+  }
+
+  /**
+   * Latch the run attachment budget when the server says it is spent.
+   *
+   * Returns true when this response was a refusal for that reason, which every
+   * upload path treats the same way: this file is skipped, and so is everything
+   * queued behind it.
+   */
+  recordRunLimit(resp) {
+    if (resp.code !== 'RUN_ATTACHMENT_LIMIT_EXCEEDED') return false;
+    this.limitReached = true;
+    const usedMB = resp.currentBytes ? Math.round(resp.currentBytes / 1024 / 1024) : '?';
+    const limitMB = resp.limitBytes ? Math.round(resp.limitBytes / 1024 / 1024) : '?';
+    this.log('warn', `Attachment skipped: run attachment limit reached (${usedMB}/${limitMB} MB used). Remaining attachments for this run will be skipped.`);
+    return true;
   }
 
   /** Told to us by run/start; absent on an older server, which reads as off. */
   setDirectUpload(enabled, minBytes) {
     this.directUpload = enabled === true;
-    if (minBytes) this.directUploadMinBytes = minBytes;
+    // Never below our own large-file threshold. Only attachments classified as
+    // large keep a file path, and presigning needs a file on disk: a smaller
+    // value would select ones that exist only as a buffer, and the direct path
+    // would quietly fall back for every one of them.
+    this.directUploadMinBytes = Math.max(Number(minBytes) || 0, LARGE_FILE_THRESHOLD);
   }
 
   /**
@@ -56,7 +77,7 @@ export class AttachmentUploader {
     }, { timeout: UPLOAD_TIMEOUT });
 
     if (pre.code === 'ATTACHMENT_TOO_LARGE') {
-      // Deliberately does NOT set _runLimitReached: one oversized file must not
+      // Deliberately does NOT set limitReached: one oversized file must not
       // silence every remaining attachment of the run.
       this.log('warn', `Attachment skipped: ${file.name} is above the per-file limit`);
       return 'skipped';
@@ -69,6 +90,7 @@ export class AttachmentUploader {
     const timeout = directPutTimeoutMs(file.size);
     const put = await putPresignedFile(pre.url, file.filePath, file.contentType, file.size, {
       timeout,
+      perfTracker: this.perfTracker,
     });
     if (!put.ok) {
       // Nothing was stored, so a fresh upload through ingest is clean.
@@ -86,13 +108,7 @@ export class AttachmentUploader {
       filename: file.name, contentType: file.contentType,
     }, { timeout: UPLOAD_TIMEOUT });
 
-    if (conf.code === 'RUN_ATTACHMENT_LIMIT_EXCEEDED') {
-      this.limitReached = true;
-      const usedMB = conf.currentBytes ? Math.round(conf.currentBytes / 1024 / 1024) : '?';
-      const limitMB = conf.limitBytes ? Math.round(conf.limitBytes / 1024 / 1024) : '?';
-      this.log('warn', `Attachment skipped: run attachment limit reached (${usedMB}/${limitMB} MB used). Remaining attachments for this run will be skipped.`);
-      return 'skipped';
-    }
+    if (this.recordRunLimit(conf)) return 'skipped';
     // A 409 means the binding expired or was evicted, or no object was found.
     // Neither state recorded a row or charged the quota, so re-uploading through
     // the streaming path is provably safe and saves the attachment. This is what
@@ -143,13 +159,7 @@ export class AttachmentUploader {
             { timeout: UPLOAD_TIMEOUT }
           );
           
-          if (resp.code === 'RUN_ATTACHMENT_LIMIT_EXCEEDED') {
-            this.limitReached = true;
-            const usedMB = resp.currentBytes ? Math.round(resp.currentBytes / 1024 / 1024) : '?';
-            const limitMB = resp.limitBytes ? Math.round(resp.limitBytes / 1024 / 1024) : '?';
-            this.log('warn', `Attachment skipped: run attachment limit reached (${usedMB}/${limitMB} MB used). Remaining attachments for this run will be skipped.`);
-            return 'skipped';
-          }
+          if (this.recordRunLimit(resp)) return 'skipped';
           if (resp.error) {
             this.addError(`Upload failed (${file.name}): ${resp.error}`);
             return false;
@@ -190,13 +200,7 @@ export class AttachmentUploader {
             { timeout: STREAM_UPLOAD_TIMEOUT }
           );
           
-          if (resp.code === 'RUN_ATTACHMENT_LIMIT_EXCEEDED') {
-            this.limitReached = true;
-            const usedMB = resp.currentBytes ? Math.round(resp.currentBytes / 1024 / 1024) : '?';
-            const limitMB = resp.limitBytes ? Math.round(resp.limitBytes / 1024 / 1024) : '?';
-            this.log('warn', `Attachment skipped: run attachment limit reached (${usedMB}/${limitMB} MB used). Remaining attachments for this run will be skipped.`);
-            return 'skipped';
-          }
+          if (this.recordRunLimit(resp)) return 'skipped';
           if (resp.error) {
             this.addError(`Stream upload failed (${largeFile.name}): ${resp.error}`);
             return false;

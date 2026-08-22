@@ -191,8 +191,4 @@ export class PerformanceTracker {
   }
   
   // Format a latency stats object for display
-  formatLatencyStats(stats, label) {
-    if (!stats) return null;
-    return `${label}: n=${stats.count} min=${stats.min}ms avg=${stats.avg}ms p90=${stats.p90}ms p99=${stats.p99}ms max=${stats.max}ms`;
-  }
 }

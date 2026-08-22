@@ -6,7 +6,9 @@
 // keeps this file free of imports.
 
 export class UploadSemaphore {
-  constructor(maxConcurrent) {
+  // Infinity rather than a number: a ceiling this class cannot know is better
+  // stated than guessed, and both call sites pass one.
+  constructor(maxConcurrent = Infinity) {
     this.max = maxConcurrent;
     this.running = 0;
     this.queue = [];

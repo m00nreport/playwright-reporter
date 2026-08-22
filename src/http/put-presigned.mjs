@@ -9,11 +9,13 @@
 // encoding, which storage rejects.
 
 import fs from 'fs';
+import { Readable } from 'stream';
+
+import { STREAM_UPLOAD_TIMEOUT } from '../constants.mjs';
 
 export async function putPresignedFile(absoluteUrl, filePath, contentType, size, options = {}) {
-  const timeout = options.timeout || 300000;
+  const timeout = options.timeout || STREAM_UPLOAD_TIMEOUT;
   const maxRetries = options.maxRetries || 2;
-  const { Readable } = await import('stream');
 
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     const controller = new AbortController();
