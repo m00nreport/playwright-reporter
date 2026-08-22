@@ -1,4 +1,4 @@
-// M00N Reporter v2 - Simplified Playwright reporter for M00N Report dashboard
+// Playwright reporter for M00N Report, an AI-native test management platform.
 //
 // Key improvements over v1:
 // 1. Hybrid model - real-time step streaming + atomic final persistence
@@ -494,7 +494,7 @@ function parseTags(tags) {
 /**
  * Auto-detect CI/CD environment variables from common providers.
  * Returns a flat key-value object using attribute names that the
- * M00N Report dashboard recognizes (branch, commit, pipeline, etc.).
+ * M00N Report recognizes on a launch card (branch, commit, pipeline, etc.).
  * User-provided attributes always take precedence over auto-detected ones.
  */
 function detectCIAttributes() {
@@ -1338,6 +1338,22 @@ class TestCollector {
       let contentType = attachment.contentType || 'application/octet-stream';
       
       if (attachment.body) {
+        // The per-file cap applies here too. It used to guard only the path
+        // branch, so test.info().attach('x', { body }) bypassed both it and the
+        // 10 MB streaming threshold: an oversized in-memory attachment was
+        // buffered and shipped whole, which is the exact shape that pins the
+        // ingest service.
+        //
+        // Checked BEFORE Buffer.from, because rejecting afterwards would first
+        // allocate a second copy of something we are about to throw away.
+        const declaredSize = attachment.body.length ?? 0;
+        if (declaredSize > MAX_ATTACHMENT_SIZE) {
+          const sizeMB = (declaredSize / 1024 / 1024).toFixed(1);
+          const limitMB = (MAX_ATTACHMENT_SIZE / 1024 / 1024).toFixed(0);
+          console.warn(`[M00NReporter] Attachment skipped: "${name}" (${sizeMB}MB) exceeds ${limitMB}MB limit.`);
+          return null;
+        }
+
         // Inline body - always buffer (usually small)
         const buffer = Buffer.from(attachment.body);
         
@@ -1498,6 +1514,30 @@ export default class M00NReporter {
     this.logFile = options.logFile || null;   // Log file path
     this.disabled = false;
 
+    // Initialised BEFORE the three bail-outs below, not after, and that ordering
+    // is the fix for two separate defects rather than a tidying.
+    //
+    // log() stamps a timestamp read from perfTracker when verbose is set, and the
+    // `enable: false` branch logs. So turning the reporter OFF while leaving
+    // verbose ON threw a TypeError out of the constructor, which Playwright
+    // surfaces as a reporter construction failure - the one combination where a
+    // reporter whose whole promise is "never affect the run" stopped the run.
+    //
+    // printSummary reads stats. It was created after the bail-outs, so on the two
+    // most common misconfigurations - no apiKey, which is every forked PR, and no
+    // serverUrl - the summary threw and was swallowed, and the "Run ID: N/A"
+    // signal the README tells users to look for did not exist.
+    this.perfTracker = new PerformanceTracker(this.verbose || !!this.logFile);
+    this.stats = {
+      testsStarted: 0,
+      testsReported: 0,
+      stepsCounted: 0,
+      stepsStreamed: 0,
+      attachmentsCounted: 0,
+      errors: 0,
+    };
+    this.errorMessages = [];
+
     if (options.enable === false) {
       this.log('info', 'Reporter disabled via enable: false');
       this.disabled = true;
@@ -1507,8 +1547,6 @@ export default class M00NReporter {
     this.binaryAttachments = options.binaryAttachments !== false; // Default: true (use multipart)
     
     // Performance tracker for bottleneck analysis
-    this.perfTracker = new PerformanceTracker(this.verbose || !!this.logFile);
-    
     // File logger for persisting metrics
     this.fileLogger = new FileLogger(this.logFile, !!this.logFile);
     
@@ -1569,18 +1607,6 @@ export default class M00NReporter {
     // testId is generated client-side, so steps can be streamed immediately
     
     // Stats
-    this.stats = {
-      testsStarted: 0,
-      testsReported: 0,
-      stepsCounted: 0,
-      stepsStreamed: 0,
-      attachmentsCounted: 0,
-      errors: 0,
-    };
-    
-    // Collect actual error messages for summary
-    this.errorMessages = [];
-    
     // Take initial memory snapshot
     this.perfTracker.snapshotMemory('init');
     
@@ -1636,6 +1662,38 @@ export default class M00NReporter {
   // LIFECYCLE HOOKS
   // -------------------------------------------------------------------------
 
+  /**
+   * Liveness probe. Two paths, a validated body, and no authority over whether
+   * anything gets reported.
+   *
+   * The body check is the half that matters in production. Our CloudFront
+   * distribution routes /api/*, /mcp*, /ws* and /share/* and rewrites everything
+   * else to the SPA shell, so GET /healthz answers 200 with index.html. A probe
+   * that only reads resp.ok therefore passes against a service it never reached,
+   * which is why a fail-closed gate went unnoticed for so long: on the cloud it
+   * was also fail-open.
+   *
+   * /api/ingest/health is tried first because it is the edge-routable path in the
+   * published contract and the one that survives a proxy forwarding only /api/*.
+   */
+  async probeHealth() {
+    const base = String(this.opts.serverUrl || '').replace(/[/]+$/, '');
+    for (const path of ['/api/ingest/health', '/healthz']) {
+      try {
+        const resp = await fetch(`${base}${path}`, {
+          method: 'GET',
+          signal: AbortSignal.timeout(2000),
+        });
+        if (!resp.ok) continue;
+        const body = await resp.json().catch(() => null);
+        if (body && body.ok === true) return { ok: true, path };
+      } catch {
+        // try the next path; an unreachable probe is not an error worth raising
+      }
+    }
+    return { ok: false };
+  }
+
   async onBegin(config, rootSuite) {
     if (this.disabled) return;
     
@@ -1653,14 +1711,9 @@ export default class M00NReporter {
       
       const runStartTime = performance.now();
       
-      // Run health check and run start in parallel (2s timeout for health check)
-      const healthCheckPromise = fetch(`${this.opts.serverUrl}/healthz`, {
-        method: 'GET',
-        signal: AbortSignal.timeout(2000),
-      }).then(resp => {
-        if (!resp.ok) throw new Error('Health check failed');
-        return { ok: true };
-      }).catch(err => ({ ok: false, error: err }));
+      // Probed in parallel with run/start, and ADVISORY: its only job is to word
+      // the failure message when run/start has independently failed.
+      const healthCheckPromise = this.probeHealth();
       
       // Auto-detect CI environment variables, then overlay user-provided attributes
       // User attributes always take precedence over auto-detected ones
@@ -1684,15 +1737,16 @@ export default class M00NReporter {
       // Track run start timing
       this.perfTracker.timings.runStart = performance.now() - runStartTime;
       
-      // Check health result first
-      if (!healthResult.ok) {
-        this.log('warn', `Server unavailable (${this.opts.serverUrl}). Reporter disabled - tests will continue without reporting.`);
-        this.disabled = true;
-        return;
-      }
-      
+      this.probeResult = healthResult;
+
+      // The probe deliberately does NOT disable anything on its own. It used to,
+      // and that is how a green CI job ended up beside an empty launch that never
+      // finished: run/start is awaited to completion here, so by the time a failed
+      // probe set disabled = true the server had already created the run.
       if (resp.error) {
-        if (resp.permanent) {
+        if (!healthResult.ok) {
+          this.log('warn', `Server unavailable (${this.opts.serverUrl}). Reporter disabled - tests will continue without reporting.`);
+        } else if (resp.permanent) {
           this.log('warn', `${resp.error}. Reporter disabled - tests will continue without reporting.`);
         } else {
           this.log('warn', `Failed to start run: ${resp.error}. Reporter disabled - tests will continue without reporting.`);
