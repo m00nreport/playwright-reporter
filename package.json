@@ -1,7 +1,7 @@
 {
   "name": "@m00nsolutions/playwright-reporter",
   "version": "1.0.11",
-  "description": "Official Playwright reporter for M00N Report, an AI-native test management platform - streams live steps, attachments, traces and retries into your test cases and releases.",
+  "description": "Official Playwright reporter for M00N Report, an AI-native test management platform. Steps, screenshots, videos, traces and retries land in M00N Report while the run is still executing, and each result can carry the manual test case it covers.",
   "main": "index.mjs",
   "type": "module",
   "exports": {
@@ -28,8 +28,6 @@
     "m00n",
     "m00nreport",
     "test-reporting",
-    "dashboard",
-    "real-time",
     "streaming",
     "test-results",
     "automation",
