@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import M00NReporter from '../index.mjs';
+import { printSummary } from '../src/summary.mjs';
 
 /**
  * The reporter's one promise is that it never affects the run. These are the
@@ -92,7 +93,7 @@ test('a reporter disabled in the constructor can still print its summary', () =>
   for (const options of [{ enable: false }, {}, { serverUrl: 'http://127.0.0.1:1' }]) {
     const reporter = quiet(new M00NReporter(options));
     assert.doesNotThrow(
-      () => reporter.printSummary(),
+      () => printSummary(reporter),
       `printSummary threw for ${JSON.stringify(options)}`
     );
   }

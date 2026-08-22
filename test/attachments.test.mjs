@@ -118,7 +118,7 @@ for (const [label, name] of HOSTILE_NAMES) {
     );
 
     assert.ok(result, `${label} should still produce an attachment`);
-    await reporter.uploadAttachmentsWithBackpressure(reporter.runId, collector.testId, [result]);
+    await reporter.attachmentUploader.uploadAttachmentsWithBackpressure(reporter.runId, collector.testId, [result]);
 
     const upload = mock.lastOf('/attachment/');
     assert.ok(upload, 'the upload should have reached the server');
@@ -148,7 +148,7 @@ test('large uploads are bounded well below the general worker count', async () =
     });
   }
 
-  await reporter.uploadAttachmentsWithBackpressure(reporter.runId, collector.testId, large);
+  await reporter.attachmentUploader.uploadAttachmentsWithBackpressure(reporter.runId, collector.testId, large);
 
   assert.ok(
     mock.peakConcurrency <= 3,
@@ -171,7 +171,7 @@ test('every large file still arrives', async () => {
     });
   }
 
-  await reporter.uploadAttachmentsWithBackpressure(reporter.runId, collector.testId, large);
+  await reporter.attachmentUploader.uploadAttachmentsWithBackpressure(reporter.runId, collector.testId, large);
 
   const uploaded = mock.countOf('/attachment/stream') + mock.countOf('/attachment/presign');
   assert.ok(uploaded >= 6, `expected 6 uploads, saw ${uploaded}`);
@@ -197,7 +197,7 @@ test('the run attachment limit stops work that is still queued', async () => {
     });
   }
 
-  await reporter.uploadAttachmentsWithBackpressure(reporter.runId, collector.testId, small);
+  await reporter.attachmentUploader.uploadAttachmentsWithBackpressure(reporter.runId, collector.testId, small);
 
   const sent = mock.countOf('/attachment/upload');
   assert.ok(sent < 30, `the latch should stop queued work; all ${sent} went out`);
@@ -209,11 +209,11 @@ test('one oversized file does not silence the rest of the run', async () => {
   // every test after it.
   mock.route('/attachment/upload', 400, { error: 'too large', code: 'ATTACHMENT_TOO_LARGE' });
 
-  await reporter.uploadAttachmentsWithBackpressure(reporter.runId, collector.testId, [{
+  await reporter.attachmentUploader.uploadAttachmentsWithBackpressure(reporter.runId, collector.testId, [{
     id: 'big', name: 'big.bin', contentType: 'application/octet-stream',
     buffer: Buffer.alloc(64), size: 64, isLargeFile: false,
   }]);
 
-  assert.ok(!reporter._runLimitReached,
+  assert.ok(!reporter.attachmentUploader.limitReached,
     'a per-file verdict must not set the run-wide latch');
 });
