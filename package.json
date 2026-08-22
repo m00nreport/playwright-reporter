@@ -23,6 +23,7 @@
   },
   "keywords": [
     "playwright",
+    "playwright-reporter",
     "test",
     "reporter",
     "testing",
@@ -34,10 +35,9 @@
     "automation",
     "e2e",
     "end-to-end",
-    "test management",
-    "test case management",
-    "TMS",
-    "MCP"
+    "test-management",
+    "test-case-management",
+    "TMS"
   ],
   "author": "M00N Report",
   "license": "MIT",

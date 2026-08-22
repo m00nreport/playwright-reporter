@@ -1,23 +1,23 @@
 # @m00nsolutions/playwright-reporter
 
 [![npm](https://img.shields.io/npm/v/@m00nsolutions/playwright-reporter.svg)](https://www.npmjs.com/package/@m00nsolutions/playwright-reporter)
-[![CI](https://github.com/m00nreport/playwright-reporter/actions/workflows/ci.yml/badge.svg)](https://github.com/m00nreport/playwright-reporter/actions/workflows/ci.yml)
 [![node](https://img.shields.io/node/v/@m00nsolutions/playwright-reporter.svg)](https://www.npmjs.com/package/@m00nsolutions/playwright-reporter)
-[![license](https://img.shields.io/npm/l/@m00nsolutions/playwright-reporter.svg)](https://github.com/m00nreport/playwright-reporter/blob/main/LICENSE)
+[![license](https://img.shields.io/npm/l/@m00nsolutions/playwright-reporter.svg)](https://www.npmjs.com/package/@m00nsolutions/playwright-reporter)
 
 Official Playwright reporter for [M00N Report](https://m00nreport.com), an AI-native test management platform. Steps, screenshots, videos, traces and retries land in M00N Report while the run is still executing, and each result can carry the manual test case it covers.
 
 ## Features
 
 - **Live, not post-run** - steps appear as they execute, so a failure is visible before the suite finishes
-- **Every Playwright artifact** - screenshots, videos and traces upload automatically, large files straight to storage
+- **Every Playwright artifact** - screenshots, videos and traces upload automatically, large files straight to object storage
 - **Links to your test cases** - a `caseId` annotation ties an automated result to the manual case it covers
-- **CI metadata with no wiring** - branch, commit, build URL and who triggered it, detected from seven providers
-- **Never fails your run** - every network path degrades quietly; a reporting problem is not a test failure
+- **CI metadata with no wiring** - branch, commit and build URL detected from seven providers
 
 ## Requirements
 
-Node 18 or newer, and `@playwright/test` 1.40 or newer. The reporter is loaded by Playwright itself, so a version below the floor fails at startup rather than silently.
+Node 18 or newer, and `@playwright/test` 1.40 or newer (recount: `grep -nE '"node"|"@playwright/test"' package.json`).
+
+The Playwright floor is a peer dependency, so npm refuses the install on an older version. Nothing checks it at runtime - the reporter never imports `@playwright/test` - so `--legacy-peer-deps` installs anyway, and any hook that older Playwright does not call simply never fires.
 
 ## Installation
 
@@ -71,10 +71,11 @@ The reporter prints a summary at the end of every run, whether or not it reporte
   Run ID:       9f3c1a7e-4d21-4b8a-9e77-2c5b1d0a6f84
   Tests:        24/24 reported
   Steps:        318 collected
+  Streamed:     318 step events
   Attachments:  7
 ```
 
-A real Run ID and a non-zero reported count mean the run reached the server, and it is already in the project's **Launches** list, filling in as tests finish. `Run ID: N/A` means the reporter disabled itself; the warning explaining why is above the summary, and [Troubleshooting](#troubleshooting) lists them.
+A real Run ID and a non-zero reported count mean the run reached the server, and it is already in the project's **Launches** list, filling in as tests finish. `Run ID: N/A` means the reporter disabled itself; the warning explaining why is above the summary, and [Troubleshooting](#troubleshooting) lists them. The `Streamed:` line appears only while `realtime` is on, which is the default.
 
 ## Configuration
 
@@ -88,11 +89,31 @@ Every option is passed in the reporter tuple. The reporter reads no environment 
 | `tags` | `string[] \| string` | `[]` | Tags for the run. A comma-separated string works too. |
 | `attributes` | `object` | `{}` | Custom metadata, merged over anything auto-detected from CI. Anything you set here wins. |
 | `realtime` | `boolean` | `true` | Stream steps as they execute instead of only at test end |
-| `binaryAttachments` | `boolean` | `true` | Upload attachments as binary. `false` sends small files base64-encoded inside the results payload, which is slower and larger. |
+| `binaryAttachments` | `boolean` | `true` | Upload small attachments as binary. `false` sends them base64-encoded inside the results payload, which is slower and larger. Files over the large-file threshold are uploaded out of band either way. |
 | `enable` | `boolean` | `true` | `false` turns the reporter off without removing it from the config |
 | `debug` | `boolean` | `false` | Log what the reporter is doing, including which upload path each attachment took |
 | `verbose` | `boolean` | `false` | Log timing and throughput, and print a performance summary at the end |
 | `logFile` | `string` | none | Also write structured events to this file |
+
+## Steps
+
+`test.step()` calls become steps in M00N Report, nested as you nest them.
+
+```typescript
+test('checkout rejects an expired card', async ({ page }) => {
+  await test.step('Add item to cart', async () => {
+    await page.getByRole('button', { name: 'Add to cart' }).click();
+  });
+
+  await test.step('Pay', async () => {
+    await page.getByRole('button', { name: 'Pay' }).click();
+  });
+});
+```
+
+Playwright's own actions arrive as steps too - every locator call, every `expect`, every fixture and hook - and the reporter records each one Playwright emits without filtering by category. That is why a 24-test run reports hundreds of steps rather than dozens. There is no category filter.
+
+A step still open when the test ends is reported as skipped, so the step list shows how far the test got.
 
 ## Attachments
 
@@ -116,7 +137,23 @@ test('checkout rejects an expired card', async ({ page }) => {
 
 `page.screenshot({ path })` writes a file to disk and Playwright never learns about it, so it does not become an attachment. Use `test.info().attach(...)`, or let `use: { screenshot }` capture failures for you.
 
-Large files are never buffered whole in your test process, and above a threshold they upload straight to storage rather than through the reporting service. Nothing to configure: the server advertises whether it supports direct upload and the reporter falls back automatically. Run with `debug: true` to see which path each file took.
+### Where the bytes go
+
+A file over 10 MB is never buffered in your test process (recount: `grep -n 'LARGE_FILE_THRESHOLD =' src/constants.mjs`). When the server advertises direct upload at run start - the hosted service does; an older or storage-less deployment does not - the reporter asks for a presigned URL and **PUTs the file straight to your object storage, on a different host from `serverUrl`**. That request carries no API key, and the bytes never pass through the reporting service.
+
+Behind an egress allowlist, allow the storage host as well. If you do not, the PUT fails and that file falls back to streaming through `serverUrl`, so nothing is lost - but a blocked connection that hangs rather than refusing stalls the file for up to two minutes first (`grep -n -A3 'export function directPutTimeoutMs' src/constants.mjs`). Run with `debug: true` to see which path each file took.
+
+Two caps apply. 200 MB per file, enforced by the reporter before it reads anything (`grep -n 'MAX_ATTACHMENT_SIZE =' src/constants.mjs`); one oversized file is skipped and nothing else is affected. And a per-run attachment budget from your plan, enforced by the server: once it is spent, every remaining attachment of that run is skipped, including ones already queued. Results and steps keep reporting either way.
+
+## Retries
+
+Playwright's `retries` works unchanged. Every attempt is reported, not only the final verdict, so a flaky test is visible as flaky rather than as a pass. Each attempt keeps the same title path and carries an incrementing retry index.
+
+```typescript
+export default defineConfig({
+  retries: 2,
+});
+```
 
 ## Linking Tests to Cases
 
@@ -135,9 +172,16 @@ test('checkout rejects an expired card', async ({ page }) => {
 
 ## CI Auto-Detection
 
-Running in GitHub Actions, GitLab CI, Jenkins, Bitbucket Pipelines, Azure DevOps, CircleCI or Travis CI needs no configuration: branch, commit, pipeline, build number, build URL, trigger and who triggered it are detected and attached to the run. `branch` and `triggered_by` are shown directly on the launch card.
+GitHub Actions, GitLab CI, Jenkins, Bitbucket Pipelines, Azure DevOps, CircleCI and Travis CI need no configuration (recount: `grep -cE 'if \(env\.(GITHUB_ACTIONS|GITLAB_CI|JENKINS_URL|BITBUCKET_PIPELINE_UUID|TF_BUILD|CIRCLECI|TRAVIS)\)' src/ci-attributes.mjs`). What is detected depends on what the provider exposes:
 
-Anything you put in `attributes` overrides a detected value, and any key you invent is passed through and displayed.
+| Attribute | Detected from |
+|---|---|
+| `branch`, `commit`, `build_number`, `build_url` | all seven |
+| `pipeline` | all but Bitbucket Pipelines and Travis |
+| `trigger` | GitHub Actions, GitLab CI, Azure DevOps, Travis |
+| `triggered_by` | GitHub Actions, GitLab CI, CircleCI only (recount: `grep -c triggered_by src/ci-attributes.mjs`) |
+
+Detected values are attached to the run and shown on the launch card. If you rely on `triggered_by` on one of the other four providers, set it yourself in `attributes` - anything you put there overrides a detected value, and any key you invent is passed through and displayed.
 
 ```yaml
 # .github/workflows/tests.yml
@@ -161,9 +205,11 @@ jobs:
 
 ## What Gets Sent
 
-To `serverUrl` over HTTPS: test titles and file paths, step names and timings, error messages and stack traces, the CI attributes above, and the artifacts Playwright produced for the run.
+To `serverUrl` over HTTPS: test titles and file paths, step names and timings, error messages and stack traces, the CI attributes above, and every attachment that does not take the direct path below.
 
-Not sent: your source code, environment variables other than the CI attributes listed above, and the API key itself is never written to the log, including under `debug: true`.
+To your object storage over HTTPS, on a presigned URL and carrying no API key: attachments over 10 MB, when the server offers direct upload. A different host from `serverUrl` - see [Where the bytes go](#where-the-bytes-go).
+
+Not sent: your source code, environment variables other than the CI attributes listed above, and the API key itself, which is never written to the log, including under `debug: true`.
 
 ## Troubleshooting
 
@@ -172,12 +218,37 @@ Every message below is printed by the reporter and prefixed `[M00NReporter]`. Th
 | Message | Cause |
 |---|---|
 | `"apiKey" is required. Reporter disabled.` | The key never reached the config. In CI, most often a forked pull request: GitHub does not expose secrets to them, so `secrets.M00N_API_KEY` is an empty string. |
-| `"serverUrl" is required. Reporter disabled.` | The option is missing or the environment variable it reads is unset. |
-| `Server unavailable (URL). Reporter disabled` | `GET {serverUrl}/healthz` did not answer within 2 seconds. A wrong URL, or a proxy that forwards only `/api/*` and so never reaches `/healthz`. |
+| `"serverUrl" is required. Reporter disabled.` | The option is missing from the reporter tuple. The reporter reads no environment variables, so an unset `M00N_SERVER_URL` shows up here only if your config passes it. |
+| `INVALID_API_KEY. Reporter disabled - tests will continue without reporting.` | The server refused the run with an error no retry can fix, and the message is the bare code. See [Permanent error codes](#permanent-error-codes) for what each one means. |
+| `Server unavailable (<serverUrl>). Reporter disabled - tests will continue without reporting.` | Starting the run failed **and** neither `GET {serverUrl}/api/ingest/health` nor `GET {serverUrl}/healthz` answered a body of `{"ok":true}` within 2 seconds (`grep -n 'AbortSignal.timeout' src/reporter.mjs`). A wrong URL or port. The probe is advisory: it never disables anything by itself, it only chooses between this message and the `Failed to start run:` one below. |
+| `Failed to start run: <error>. Reporter disabled - tests will continue without reporting.` | The server is alive but answered with something other than a run. Three attempts were made first, so this is not a blip. |
+| `Reporting service appears unavailable. Continuing tests without reporting.` | A result failed to post mid-run. One success resets the count; five consecutive failures print `Multiple service failures detected. Disabling reporter for remaining tests.` and stop reporting for the rest of the run (`grep -n '_serviceUnavailableCount >=' src/reporter.mjs`). |
+| `Attachment skipped: "<name>" (N.NMB) exceeds 200MB limit.` | One file over the per-file cap. Nothing else is affected. |
+| `Attachment skipped: run attachment limit reached (X/Y MB used). Remaining attachments for this run will be skipped.` | The plan's attachment budget for this run is spent. Every remaining attachment of the run is skipped, queued ones included. Results and steps keep reporting. |
+| `Video/attachment file not found: <path> - file may have been cleaned up by Playwright` | Normal with `retain-on-failure`: Playwright deletes a passing attempt's artifacts and the reporter reaches the path just after. That one attachment is lost. |
+| `Timeout waiting for attachment uploads after 5 minutes - some attachments (videos/traces) may be missing!` | Uploads were still in flight when the run ended. Smaller videos, or a faster link to storage. |
 | `Reporter disabled via enable: false` | Expected. `enable: false` is still in the config. |
-| `Attachment skipped: "name" (N MB) exceeds N MB limit` | A single file over 200 MB, or the run used up the attachment budget on your plan. |
 
 Nothing at all in the output means the reporter never loaded. Check that the tuple is in `reporter:` and that the package name is spelled in full.
+
+### Permanent error codes
+
+Twelve server codes are never retried, and the warning prints the code by itself (recount: `sed -n '/PERMANENT_ERROR_CODES = new Set/,/^]);/p' src/constants.mjs | grep -cE "^  '[A-Z_]+'"`).
+
+| Code | Meaning |
+|---|---|
+| `API_KEY_REQUIRED` | The request carried no `X-API-Key` header. |
+| `INVALID_API_KEY_FORMAT` | The key does not start with `m00n_`. Usually the wrong secret was wired in; an empty one is caught earlier, by `"apiKey" is required`. |
+| `INVALID_API_KEY` | Well-formed but unknown or revoked. A key truncated by a CI secret still has the prefix, so it lands here rather than on the format error. Regenerate it in Project Settings. |
+| `SUBSCRIPTION_INACTIVE` | The organization's subscription is paused or canceled, and the service is not accepting results. |
+| `RUN_NOT_FOUND` | The run id is unknown to the server. |
+| `RUN_ACCESS_DENIED` | The run belongs to a different organization than the API key does. |
+| `RUN_NOT_ACTIVE` | The run is no longer running - completed, stopped or interrupted - so it accepts no more tests. |
+| `ATTACHMENT_TOO_LARGE` | One file above the server's per-file cap. Only that file is skipped. |
+| `RUN_ATTACHMENT_LIMIT_EXCEEDED` | The run's attachment budget is spent, and the rest of the run's attachments are skipped. |
+| `PRESIGN_BINDING_UNKNOWN` | A direct upload could not be confirmed because its presigned binding expired. The reporter re-sends that file through `serverUrl`, so nothing is lost. |
+| `UPLOAD_NOT_FOUND` | Storage had no object to confirm. Same fallback as above. |
+| `PROJECT_NOT_FOUND` | Carried for older self-hosted servers. The current service does not send it. |
 
 ## Known Limitations
 
@@ -189,9 +260,9 @@ Nothing at all in the output means the reporter never loaded. Check that the tup
 
 - 📦 [Package on npm](https://www.npmjs.com/package/@m00nsolutions/playwright-reporter)
 - 📖 [Documentation](https://m00nreport.com/documentation/reporters/playwright)
-- 🐛 [Report Issues](https://github.com/m00nreport/playwright-reporter/issues)
-- 💬 [Community Discord](https://discord.gg/hzZvyVWS3Q)
+- 💬 [Community Discord](https://discord.gg/hzZvyVWS3Q) - questions and bug reports
+- 🔒 Security reports: security@m00nreport.com. Please do not post them publicly.
 
 ## License
 
-MIT License. See [LICENSE](https://github.com/m00nreport/playwright-reporter/blob/main/LICENSE).
+MIT License. The full text is in the `LICENSE` file inside the package.
