@@ -2,6 +2,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import M00NReporter from '../index.mjs';
 import { startMockIngest, quietReporter } from './helpers/mock-ingest.mjs';
+import { putPresignedFile } from '../src/http/put-presigned.mjs';
 
 /**
  * What the transport does when the server says no.
@@ -149,16 +150,17 @@ test('every request to our own service carries the API key', async () => {
 });
 
 test('a direct PUT to storage carries no API key at all', async () => {
-  // The presigned URL points at storage, not at us. Sending the project key there
-  // discloses it to a third party, and the four inline header assignments in this
-  // file look exactly like duplication begging to be hoisted.
+  // The presigned URL points at storage, not at us, so sending the project key
+  // there discloses it to a third party. This is why the PUT lives outside
+  // HttpClient: every method in that class attaches the key, and this one call
+  // must not.
   const { writeFileSync, mkdtempSync } = await import('node:fs');
   const { join } = await import('node:path');
   const { tmpdir } = await import('node:os');
   const file = join(mkdtempSync(join(tmpdir(), 'm00n-put-')), 'payload.bin');
   writeFileSync(file, Buffer.alloc(64));
 
-  await http.putFile(`${mock.url}/presigned/abc`, file, 'application/octet-stream', 64, {
+  await putPresignedFile(`${mock.url}/presigned/abc`, file, 'application/octet-stream', 64, {
     timeout: 5000,
   });
 
