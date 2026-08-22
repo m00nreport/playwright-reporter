@@ -5,6 +5,7 @@
 // affect the run it is logging.
 
 import fs from 'fs';
+import path from 'path';
 
 export class FileLogger {
   constructor(logFilePath, enabled = false) {

@@ -6,8 +6,7 @@ const MB = 1024 * 1024;
 
 // Both outcomes of a direct PUT end in the same place - the file goes through the
 // ingest service instead - so the only thing this number decides is how long the
-// run stalls first. Measured against production before the fix: a hung 150 MB PUT
-// sat for the full 300.01 s, turning a 6 minute run into 9.
+// run stalls first.
 
 test('caps the wait far below the streaming timeout it used to borrow', () => {
   // STREAM_UPLOAD_TIMEOUT is 300 s, which is right for an upload the server is

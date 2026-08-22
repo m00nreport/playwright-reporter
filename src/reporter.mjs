@@ -49,19 +49,11 @@ export default class M00NReporter {
     this.logFile = options.logFile || null;   // Log file path
     this.disabled = false;
 
-    // Initialised BEFORE the three bail-outs below, not after, and that ordering
-    // is the fix for two separate defects rather than a tidying.
-    //
-    // log() stamps a timestamp read from perfTracker when verbose is set, and the
-    // `enable: false` branch logs. So turning the reporter OFF while leaving
-    // verbose ON threw a TypeError out of the constructor, which Playwright
-    // surfaces as a reporter construction failure - the one combination where a
-    // reporter whose whole promise is "never affect the run" stopped the run.
-    //
-    // printSummary reads stats. It was created after the bail-outs, so on the two
-    // most common misconfigurations - no apiKey, which is every forked PR, and no
-    // serverUrl - the summary threw and was swallowed, and the "Run ID: N/A"
-    // signal the README tells users to look for did not exist.
+    // Initialised before the three bail-outs below, because both of these are
+    // read on the disabled paths: log() takes its timestamp from perfTracker
+    // whenever verbose is set, and printSummary reads stats to emit the
+    // documented "Run ID: N/A". A misconfigured reporter - no apiKey on a forked
+    // PR, no serverUrl - is exactly when they have to work.
     this.perfTracker = new PerformanceTracker(this.verbose || !!this.logFile);
     this.stats = {
       testsStarted: 0,
@@ -81,8 +73,7 @@ export default class M00NReporter {
     this.realtime = options.realtime !== false; // Default: true
     this.binaryAttachments = options.binaryAttachments !== false; // Default: true (use multipart)
     
-    // Performance tracker for bottleneck analysis
-    // File logger for persisting metrics
+    // Persists the performance metrics when logFile is set.
     this.fileLogger = new FileLogger(this.logFile, !!this.logFile);
     
     // Validate required options
@@ -109,20 +100,19 @@ export default class M00NReporter {
       fileLogger: this.fileLogger,
     });
     
-    // Step batcher for real-time streaming (fire-and-forget, batched)
-    // Optimized for high parallelism (30+ browsers):
-    // - Larger batch size = fewer HTTP requests
-    // - Longer interval = more batching, less overhead
+    // Step batcher for real-time streaming, fire-and-forget. Sized for high
+    // parallelism: bigger batches over a longer interval mean far fewer requests
+    // when 30+ browsers are producing steps at once.
     this.stepBatcher = this.http.createBatcher('/api/ingest/v2/steps/stream', {
-      flushInterval: 200,  // Flush every 200ms (was 100ms)
-      maxBatchSize: 100,   // Or when 100 steps accumulated (was 50)
+      flushInterval: 200,
+      maxBatchSize: 100,
     });
     
     // Per-test collectors (key: testKey string)
     this.collectors = new Map();
     
-    // Track ALL in-flight onTestEnd executions to ensure they complete
-    // This fixes the race condition where onEnd is called before onTestEnd finishes
+    // Every in-flight onTestEnd, awaited in onEnd: Playwright can call onEnd
+    // while one is still running.
     this.activeTestEndPromises = [];
     
     // Track pending attachment uploads (fire-and-forget during onTestEnd)
@@ -147,10 +137,9 @@ export default class M00NReporter {
       addError: (message) => this.addError(message),
     });
     
-    // test/start is now fire-and-forget (no need to track promises)
-    // testId is generated client-side, so steps can be streamed immediately
+    // test/start is fire-and-forget: testId is generated client-side, so steps
+    // can stream without waiting for a response.
     
-    // Stats
     // Take initial memory snapshot
     this.perfTracker.snapshotMemory('init');
     
@@ -207,18 +196,14 @@ export default class M00NReporter {
   // -------------------------------------------------------------------------
 
   /**
-   * Liveness probe. Two paths, a validated body, and no authority over whether
-   * anything gets reported.
+   * Liveness probe. Advisory only: it never decides whether anything is reported.
    *
-   * The body check is the half that matters in production. Our CloudFront
-   * distribution routes /api/*, /mcp*, /ws* and /share/* and rewrites everything
-   * else to the SPA shell, so GET /healthz answers 200 with index.html. A probe
-   * that only reads resp.ok therefore passes against a service it never reached,
-   * which is why a fail-closed gate went unnoticed for so long: on the cloud it
-   * was also fail-open.
+   * Success needs a JSON body saying ok, not merely a 200. A CDN or SPA host
+   * rewrites an unrouted path to the app shell and answers 200 with HTML, so a
+   * status-only check passes against a service it never reached.
    *
-   * /api/ingest/health is tried first because it is the edge-routable path in the
-   * published contract and the one that survives a proxy forwarding only /api/*.
+   * /api/ingest/health is tried first: it is the edge-routable path in the
+   * published contract, and the one that survives a proxy forwarding only /api/*.
    */
   async probeHealth() {
     const base = String(this.opts.serverUrl || '').replace(/[/]+$/, '');
@@ -241,10 +226,9 @@ export default class M00NReporter {
   async onBegin(config, rootSuite) {
     if (this.disabled) return;
 
-    // Created on the FIRST line, before anything that can yield. onTestBegin can
-    // be reached in the same tick this is called, and a promise assigned further
-    // down is undefined at exactly the moment it is needed - which is the whole
-    // scenario this exists for: a fast first test against a slow run/start.
+    // Assigned on the first line, before anything that can yield: onTestBegin can
+    // run in the same tick and needs this promise to exist already. That is the
+    // case it serves, a fast first test against a slow run/start.
     this._runStartPromise = new Promise((resolve) => { this._runStartReady = resolve; });
     
     // Wrap entire onBegin in try-catch to ensure test run continues even if reporter fails
@@ -289,10 +273,10 @@ export default class M00NReporter {
       
       this.probeResult = healthResult;
 
-      // The probe deliberately does NOT disable anything on its own. It used to,
-      // and that is how a green CI job ended up beside an empty launch that never
-      // finished: run/start is awaited to completion here, so by the time a failed
-      // probe set disabled = true the server had already created the run.
+      // The probe never disables anything on its own. run/start is awaited to
+      // completion just above, so a run the server has already accepted must be
+      // reported whatever the probe thinks; acting on it here would only leave
+      // that launch empty and unfinished.
       if (resp.error) {
         if (!healthResult.ok) {
           this.log('warn', `Server unavailable (${this.opts.serverUrl}). Reporter disabled - tests will continue without reporting.`);
@@ -339,25 +323,22 @@ export default class M00NReporter {
       this.log('warn', `Reporter initialization failed: ${err.message}. Tests will continue without reporting.`);
       this.disabled = true;
     } finally {
-      // In a finally, not in the catch. Anything waiting on run/start must be
-      // released on EVERY exit from this function, and a reporter that hangs a
-      // user's suite is a worse failure than one that drops a test.
+      // In a finally, not in the catch: anything waiting on run/start has to be
+      // released on every exit from this function. A reporter that hangs a user's
+      // suite is worse than one that drops a test.
       this._runStartReady?.();
     }
   }
 
   async onTestBegin(test, result) {
-    // Deliberately NOT gated on runId. This used to return early while run/start
-    // was in flight, and a test that finished first was lost whole, with its
-    // attachments: no collector was created, so onTestEnd found none and gave up.
-    // Observed live - a 103 ms first test against a 562 ms run/start lost all five
-    // of its attachments while Playwright reported "2 passed" and exited 0. A fast
-    // first test on a link slower than the suite is the ordinary shape of a CI
-    // runner in another region.
+    // Deliberately not gated on runId: a test can finish before run/start
+    // resolves, and with no collector onTestEnd has nothing to complete, so that
+    // test and its attachments are lost while the run still reports as passed. A
+    // CI runner in another region reaches that ordering routinely.
     //
-    // Everything up to the collector must happen BEFORE this function yields,
-    // because Playwright does not await it and onTestEnd can arrive first. Only
-    // the network call waits.
+    // Everything up to the collector runs before this function yields, because
+    // Playwright does not await it and onTestEnd can arrive first. Only the
+    // network call waits.
     if (this.disabled) return;
     
     // Wrap in try-catch to ensure test processing never crashes the test run
@@ -367,7 +348,8 @@ export default class M00NReporter {
       // Use unique collector key that includes retry to avoid race conditions
       const collectorKey = getCollectorKey(test, retry);
       
-      // Generate testId (UUID) CLIENT-SIDE - no more waiting for server!
+      // Generated client-side, so steps can stream before the server has seen
+      // this test.
       const testId = crypto.randomUUID();
       
       // Track test concurrency
@@ -393,8 +375,7 @@ export default class M00NReporter {
         this.log('perf', `Test BEGIN [${this.perfTracker.concurrency.currentActiveTests} active]: ${testKey.substring(0, 60)}...`);
       }
       
-      // Create collector for this test with real-time step streaming
-      // testId is available IMMEDIATELY for step streaming
+      // One collector per attempt, streaming steps as they arrive.
       const collector = new TestCollector({
         testId,  // Client-generated UUID
         onStepEvent: this.createStepEventHandler(),
@@ -425,9 +406,8 @@ export default class M00NReporter {
       if (this.disabled || !this.runId) return;
       collector.runId = this.runId;
 
-      // FIRE-AND-FORGET test/start - no waiting for response!
-      // The server will create the test row, but we don't need to wait
-      // Steps can be streamed immediately using the client-generated testId
+      // Fire-and-forget: the server creates the test row, and steps already carry
+      // the client-generated testId, so nothing in the response is needed here.
       this.http.fire('/api/ingest/v2/test/start', {
         runId: this.runId,
         testId,  // Client-generated UUID
@@ -477,9 +457,8 @@ export default class M00NReporter {
   async onTestEnd(test, result) {
     if (this.disabled || !this.runId) return;
     
-    // Wrap the entire onTestEnd logic in a tracked promise
-    // This ensures onEnd waits for ALL onTestEnd executions to complete
-    // The promise is designed to NEVER reject - _doTestEnd catches all errors
+    // Tracked so onEnd can wait for it. The promise never rejects: _doTestEnd
+    // catches everything, and the handler below is a second net.
     const testEndPromise = this._doTestEnd(test, result).catch(err => {
       // Extra safety net - if _doTestEnd somehow throws, catch it here
       try {
@@ -494,9 +473,8 @@ export default class M00NReporter {
     await testEndPromise;
   }
   
-  // Internal method that does the actual test end work
-  // This method is designed to NEVER throw - all errors are caught and logged
-  // to ensure test runs complete even if the reporting service is unavailable
+  // Never throws. Every error is caught and logged, so a run completes even when
+  // the reporting service is unavailable.
   async _doTestEnd(test, result) {
     const collectorKey = getCollectorKey(test, result.retry || 0);
     const collector = this.collectors.get(collectorKey);
@@ -517,8 +495,6 @@ export default class M00NReporter {
       this.log('debug', `Test ${collectorKey} has ${attachmentCount} attachments: [${attachmentNames}]`);
     }
     
-    // testId is now client-generated - NO WAITING NEEDED!
-    // This eliminates the 100-4000ms bottleneck from waiting for server response
     const testId = collector.testId;
     
     try {
@@ -574,8 +550,8 @@ export default class M00NReporter {
         }
       }
       
-      // Track test completion time BEFORE attachment upload (fast path!)
-      // This is the key optimization - test is "done" immediately
+      // Measured before the attachment upload: as far as the run is concerned the
+      // test is finished once its result has been posted.
       const testEndDuration = performance.now() - testEndStart;
       this.perfTracker.timings.testComplete.push(testEndDuration);
       
@@ -583,10 +559,9 @@ export default class M00NReporter {
         ? Math.round(performance.now() - collector._perfStartTime) 
         : result.duration;
       
-      // Upload attachments in BACKGROUND - fire-and-forget with tracking
-      // Tests complete immediately, attachments upload in parallel with global concurrency limit
-      // All pending uploads are awaited in onEnd before run finishes
-      // Skip if we know service is unavailable
+      // Uploaded in the background under the global concurrency limit, and
+      // awaited in onEnd before the run finishes.
+      //
       // Large files are uploaded out of band whatever binaryAttachments says, so
       // this branch has to run for them too or they are collected and never sent.
       const hasLargeFiles = collector.attachments.some(a => a.isLargeFile);
@@ -651,14 +626,10 @@ export default class M00NReporter {
     }
   }
 
-  // Upload attachments with global backpressure control (fire-and-forget friendly)
-  // Uses semaphore to limit concurrent uploads across ALL tests
-  // Returns { uploaded: N, failed: M } for tracking
   async onEnd(result) {
     // Idempotent. Playwright normally calls this once, but a custom runner, a
-    // watch-mode restart or a second reporter wrapper can call it again, and the
-    // cost of not guarding it is a duplicate run/end and a duplicate summary -
-    // both of which read as a bug in the reporter rather than in the caller.
+    // watch-mode restart or a second wrapper can call it again, and a doubled
+    // run/end and summary read as a bug in the reporter, not in the caller.
     if (this._ended) return;
     this._ended = true;
 
@@ -688,8 +659,9 @@ export default class M00NReporter {
       this.log('perf', `Run ending - ${this.activeTestEndPromises.length} tests in flight`);
     }
     
-    // CRITICAL: Keep the event loop alive until we're done
-    // This prevents Node.js/Playwright from exiting prematurely
+    // Holds the event loop open so Node cannot exit while uploads and the
+    // run/end call are still outstanding. Cleared in the finally below, on both
+    // the success and the failure path.
     const keepAlive = setInterval(() => {}, 100);
     
     try {
@@ -724,8 +696,7 @@ export default class M00NReporter {
         }
       }
       
-      // Wait for all pending attachment uploads (fire-and-forget uploads from onTestEnd)
-      // These are uploaded in background with concurrency control via semaphore
+      // The background uploads queued by onTestEnd, bounded by the semaphores.
       if (this.pendingAttachmentUploads.length > 0) {
         try {
           const attachmentWaitStart = performance.now();
@@ -790,9 +761,6 @@ export default class M00NReporter {
           this.addError(`Error waiting for attachments: ${e.message}`);
         }
       }
-      
-      // test/start is now fire-and-forget - no need to wait for responses
-      // testId is generated client-side, so we don't need server confirmation
       
       // Flush any remaining streamed steps (wrapped in try-catch)
       try {
@@ -936,6 +904,4 @@ export default class M00NReporter {
     // Clear all collectors
     this.collectors.clear();
   }
-
-  // Write performance report to log file
 }

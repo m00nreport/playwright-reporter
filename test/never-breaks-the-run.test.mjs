@@ -5,15 +5,13 @@ import M00NReporter from '../index.mjs';
 import { printSummary } from '../src/summary.mjs';
 
 /**
- * The reporter's one promise is that it never affects the run. These are the
- * three places it broke that promise, all in the constructor, all on the paths a
- * misconfigured project takes.
+ * The reporter's one promise is that it never affects the run, and the paths a
+ * misconfigured project takes are where that promise is hardest to keep.
  *
  * The constructor bails out early three times - `enable: false`, a missing
- * serverUrl, a missing apiKey - and it initialised the objects its own logging
- * and summary depend on AFTER those bail-outs. So the reporter worked correctly
- * whenever it was configured correctly, and broke exactly when it was not, which
- * is the reverse of what a degrade-quietly design is supposed to do.
+ * serverUrl, a missing apiKey - so everything its own logging and summary depend
+ * on has to exist before those bail-outs. A reporter that works only when it is
+ * configured correctly is the reverse of degrading quietly.
  */
 
 // Swallow the reporter's own console output; these tests are about what it does,
@@ -55,10 +53,9 @@ async function startedReporter() {
 }
 
 test('enable: false with verbose: true does not throw from the constructor', () => {
-  // log() stamps a timestamp read from this.perfTracker when verbose is set, and
-  // the disabled branch logged before the tracker existed. Playwright surfaces a
-  // constructor throw as a reporter construction failure, so turning the reporter
-  // OFF was the one combination that could stop a run outright.
+  // log() reads this.perfTracker for its timestamp when verbose is set, and the
+  // disabled branch logs. Playwright surfaces a constructor throw as a reporter
+  // construction failure, so turning the reporter off must never stop the run.
   assert.doesNotThrow(() => new M00NReporter({ enable: false, verbose: true }));
 });
 
@@ -87,9 +84,8 @@ test('every bail-out combination constructs without throwing', () => {
 
 test('a reporter disabled in the constructor can still print its summary', () => {
   // The README tells users the summary always prints and that "Run ID: N/A" is
-  // how they detect a disabled reporter. stats was created after the bail-outs,
-  // so printSummary threw and the wrapper swallowed it: on the two most common
-  // misconfigurations the documented detection signal did not exist.
+  // how they detect a disabled reporter, so it has to survive every bail-out.
+  // The caller swallows a throw from printSummary, so nothing else would notice.
   for (const options of [{ enable: false }, {}, { serverUrl: 'http://127.0.0.1:1' }]) {
     const reporter = quiet(new M00NReporter(options));
     assert.doesNotThrow(
@@ -115,10 +111,9 @@ test('a disabled reporter survives a whole lifecycle without throwing', async ()
 });
 
 test('an in-memory attachment above the per-file cap is skipped, not shipped', async () => {
-  // The 200 MB cap was checked only on the path-based branch. A body-based
-  // attachment - test.info().attach('x', { body }) - bypassed both the cap and
-  // the 10 MB streaming threshold and was buffered and sent whole, which is the
-  // exact shape that pins the ingest service.
+  // A body-based attachment - test.info().attach('x', { body }) - never meets
+  // the 10 MB streaming threshold, so the 200 MB cap has to hold on this branch
+  // too, or the whole thing is buffered and sent in one piece.
   //
   // Driven through a live collector rather than a helper invented for the test,
   // because the rule has to hold where attachments actually arrive.

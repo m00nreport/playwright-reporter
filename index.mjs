@@ -1,13 +1,9 @@
 // Playwright reporter for M00N Report, an AI-native test management platform.
 //
-// Key improvements over v1:
-// 1. Hybrid model - real-time step streaming + atomic final persistence
-// 2. Lightweight step events for UI (fire-and-forget)
-// 3. Complete test data at end (reliable, with retry)
-// 4. Simple sequential step indexing (no complex matching)
-// 5. Exponential backoff retries for reliability
-// 6. Binary multipart uploads for attachments (no base64 overhead!)
-// 7. Project API key - the API key identifies the project (no need for projectId)
+// Steps stream to the server while a test is still running, and the complete
+// result is persisted once at the end with exponential-backoff retries.
+// Attachments travel as binary multipart rather than base64. The project API key
+// identifies both the organization and the project, so no project id is sent.
 //
 // Usage in playwright.config.js:
 //   reporter: [
@@ -31,6 +27,6 @@
 
 export { default } from './src/reporter.mjs';
 
-// Re-exported because the package's own test imports it from here. Narrowing
-// the published surface during a file move would be a silent break.
+// Part of the entry point's public surface, imported from here by the package's
+// own tests, so it stays exported although it is implemented under src/.
 export { directPutTimeoutMs } from './src/constants.mjs';

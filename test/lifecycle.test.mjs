@@ -8,10 +8,8 @@ import { startMockIngest, quietReporter, fakeTest, fakeResult } from './helpers/
  * they do.
  *
  * Categories 6 and 9 of CORNER-CASES.md. Playwright calls every hook whatever
- * state the reporter is in, so "this cannot happen" is not available as a defence
- * - and the two most expensive defects in this family were both ordering: a
- * ProcessExit handler registered after the check that could skip it, and a
- * summary written to a channel the runner does not read.
+ * state the reporter is in, so "this cannot happen" is not available as a
+ * defence: each hook has to hold on its own, in any order, twice over.
  */
 
 let mock;
@@ -35,13 +33,10 @@ function reporterWithLog(options = {}) {
 // ------------------------------------------------------------------ ordering
 
 test('a test that finishes before run/start resolves is still reported', async () => {
-  // Observed live: a 103 ms first test against a 562 ms run/start lost all five of
-  // its attachments while Playwright reported "2 passed" and exited 0. onTestBegin
-  // returns early when runId is not set yet, so no collector is created, and
-  // onTestEnd then has nothing to complete.
-  //
-  // A fast first test against a slow link is not exotic - it is the ordinary shape
-  // of a CI runner in a different region from the service.
+  // A fast first test against a slow link is the ordinary shape of a CI runner in
+  // a different region from the service. If onTestBegin waits for runId, no
+  // collector exists, onTestEnd has nothing to complete, and the test and its
+  // attachments are lost while the run still reports as passed.
   mock.hold('/run/start', 300);
 
   const reporter = reporterWithLog();
@@ -91,8 +86,7 @@ test('onTestEnd without a matching onTestBegin does not throw', async () => {
 
 test('a retry carries the same titlePath and an incrementing index', async () => {
   // The dashboard tells a retry from an unrelated second result by these two
-  // fields alone. The JUnit reporter reported every attempt as retry=0, and the
-  // result was two tests where there was one.
+  // fields alone: a retry index stuck at 0 turns one flaky test into two.
   const reporter = reporterWithLog();
   await reporter.onBegin({}, { allTests: () => [] });
 

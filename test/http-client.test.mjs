@@ -12,9 +12,9 @@ import { putPresignedFile } from '../src/http/put-presigned.mjs';
  * honest answer - a reporter that swallows an error and one that retries it three
  * times look identical from the outside.
  *
- * Both directions throughout. Half the defects in this family were something
- * being too aggressive rather than too permissive, and a suite that only proves
- * the strict case is half a suite.
+ * Both directions throughout: retrying something permanent is as wrong as
+ * giving up on something transient, and a suite that only proves the strict
+ * case is half a suite.
  */
 
 let mock;
@@ -66,10 +66,9 @@ test('a 502 from a proxy is transient, not permanent', async () => {
 
 // ------------------------------------------------------------------ permanent
 
-// Every code the ingest service emits that a retry cannot fix, read off
-// services/ingest rather than copied from a sibling reporter. Enumerated rather
-// than sampled: this list was written out three times in index.mjs and had
-// already drifted - INVALID_API_KEY_FORMAT was in none of the three copies.
+// Every code the ingest service emits that a retry cannot fix, read off the
+// service itself rather than copied from a sibling reporter. Enumerated rather
+// than sampled, so a code dropped from the set fails here.
 const PERMANENT = [
   'API_KEY_REQUIRED',
   'INVALID_API_KEY',
@@ -113,9 +112,8 @@ test('an unrecognised error code is treated as transient', async () => {
 // ------------------------------------------------------- bodies that are not ours
 
 test('a non-JSON error body does not throw out of the client', async () => {
-  // A proxy or CDN answering 413 or 502 sends HTML or plain text. In the JUnit
-  // reporter the equivalent threw an unchecked exception straight past the retry
-  // handler and into the user's test.
+  // A proxy or CDN answering 413 or 502 sends HTML or plain text, and parsing
+  // that as JSON must not throw past the retry handler into the user's test.
   mock.route('/attachment/upload', 413, '<html><body>Payload Too Large</body></html>', 'text/html');
 
   const resp = await http.post('/api/ingest/v2/attachment/upload', {});

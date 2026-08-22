@@ -12,26 +12,22 @@ export const MAX_ATTACHMENT_SIZE = 200 * 1024 * 1024; // 200MB
 // to avoid memory issues in reporter process
 export const LARGE_FILE_THRESHOLD = 10 * 1024 * 1024; // 10MB
 
-// Maximum concurrent attachment uploads across ALL tests
-// Prevents server/MinIO overload with high parallelism (30+ workers)
-// Increased from 10 to 15 to reduce queue time when many tests have attachments
+// Maximum concurrent attachment uploads across ALL tests. At high worker counts
+// (30+) an unbounded fan-out overwhelms the ingest service and its object store.
 export const MAX_GLOBAL_UPLOAD_CONCURRENCY = 15;
 
-// Large files get their own, much smaller budget. The global semaphore makes no
-// distinction between a 12 KB screenshot and a 150 MB trace, and on the fallback
-// path every concurrent large upload costs the server real memory.
+// Large files get their own, much smaller budget: the global semaphore treats a
+// 12 KB screenshot and a 150 MB trace alike, and on the fallback path every
+// concurrent large upload costs the server real memory.
 export const MAX_LARGE_UPLOAD_CONCURRENCY = 3;
 
-// Errors no retry can fix. One set, checked in one way, because the same list was
-// written out three times and had already drifted: INVALID_API_KEY_FORMAT is a
-// code the ingest service really sends and was in none of the three copies, so a
-// malformed key cost three attempts and two backoff sleeps on every call for the
-// whole suite.
+// Errors no retry can fix, in one set checked in one place. A rejected key is
+// still rejected after a backoff, and retrying costs every call of the suite
+// three attempts and two sleeps.
 //
-// Read off services/ingest rather than copied from a sibling reporter.
-// PROJECT_NOT_FOUND is kept although the current service never sends it: an older
-// self-hosted deployment might, and a code that costs nothing to carry is cheaper
-// than the retry storm its absence would cause.
+// Read off the ingest service's own codes rather than a sibling reporter's.
+// PROJECT_NOT_FOUND is carried although the current service never sends it: an
+// older self-hosted deployment may, and a spare code costs nothing.
 export const PERMANENT_ERROR_CODES = new Set([
   'PROJECT_NOT_FOUND',
   'API_KEY_REQUIRED',
@@ -49,27 +45,26 @@ export const PERMANENT_ERROR_CODES = new Set([
 
 // How long to let a direct PUT run before giving up and using the fallback.
 //
-// Both outcomes end in the same place - the file is uploaded through the ingest
-// service instead - so the only question is how long we wait first. Reusing the
-// 300 s streaming timeout here was wrong: measured against production, a hung
-// direct PUT sat for the full 300.01 s before falling back, turning a 6 minute
-// run into 9. Waiting five minutes to use a fallback defeats having one.
+// A PUT that hangs ends where a PUT that fails ends - the file goes through the
+// ingest service instead - so this only decides how long the run stalls first.
+// That is why it stays far below STREAM_UPLOAD_TIMEOUT, which is sized for a
+// transfer the server is actively receiving and has no fallback behind it.
 //
-// Proportional rather than flat, because a fixed value either kills legitimate
-// uploads on a slow uplink or waits far too long on a small one. This tolerates
+// Proportional rather than flat: a fixed value either cuts off a legitimate
+// upload on a slow uplink or waits far too long on a small one. Tolerates
 // roughly 1 MB/s, which is slow for CI, and caps at two minutes.
 export function directPutTimeoutMs(sizeBytes) {
   const perMegabyte = Math.ceil(sizeBytes / (1024 * 1024)) * 1000;
   return Math.min(30000 + perMegabyte, 120000);
 }
 
-// Timeout for individual attachment uploads (ms)
-// Increased from 60s to 90s to handle larger files under load
+// Timeout for individual attachment uploads (ms). Sized for a larger file
+// arriving while the service is already under load.
 export const UPLOAD_TIMEOUT = 90000; // 90 seconds
 
 // Timeout for streaming large file uploads (ms)
 export const STREAM_UPLOAD_TIMEOUT = 300000; // 5 minutes
 
-// Timeout for waiting on pending uploads at run end (ms)
-// Increased from 3 to 5 minutes to handle many failing tests with videos
+// Timeout for waiting on pending uploads at run end (ms). A suite with many
+// failures hands over a video and a trace per test, so the backlog is real.
 export const END_UPLOAD_WAIT_TIMEOUT = 300000; // 5 minutes

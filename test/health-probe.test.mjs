@@ -4,25 +4,18 @@ import http from 'node:http';
 import M00NReporter from '../index.mjs';
 
 /**
- * The health probe used to be able to silence a whole run.
+ * The health probe is advisory, and it validates a body rather than a status.
  *
- * It fetched GET /healthz with a 2 second budget, and on any failure set
- * `disabled = true` for the entire run. Nothing re-enabled it, so every later
- * hook short-circuited. That is fail-closed behaviour driven by an advisory
- * signal, and it produced a green CI job beside an empty launch that never ends:
- * run/start was raced in parallel and awaited to completion, so the server had
- * already created the launch by the time the probe's verdict threw it away.
+ * Advisory: run/start is raced alongside it and awaited to completion, so a
+ * launch the server has accepted already exists by the time any verdict is
+ * available. Acting on the probe would leave that launch empty and unfinished
+ * beside a green CI job. Its one remaining job is to word the failure message
+ * when run/start has independently failed.
  *
- * On the cloud the same gate is also fail-OPEN, which is why nobody noticed. The
- * CloudFront distribution routes /api/*, /mcp*, /ws* and /share/* and rewrites
- * everything else to the SPA shell, so GET /healthz returns index.html with a
- * 200 and the probe - which only ever checked resp.ok - always passed. It bit
- * custom proxies that forward only /api/*, contract-only third-party servers,
- * and anyone with a wrong port.
- *
- * Both halves are fixed here: the probe validates a body rather than a status,
- * and it is strictly advisory. It now only chooses the wording when run/start
- * has independently failed.
+ * A body rather than a status: a CDN or SPA host rewrites an unrouted path to
+ * the app shell and answers 200 with HTML, so a status-only check passes against
+ * a service it never reached. The cases that need the real answer are proxies
+ * forwarding only /api/*, contract-only third-party servers, and a wrong port.
  */
 
 let server = null;
@@ -80,9 +73,8 @@ afterEach(async () => {
 });
 
 test('a failed probe no longer silences a run the server accepted', async () => {
-  // The live bug, in the shape a reverse proxy produces: /api/* is routed and
-  // everything else 404s. run/start succeeds, so there IS a launch, and the old
-  // code disabled reporting anyway and left it empty forever.
+  // The shape a reverse proxy produces: /api/* is routed and everything else
+  // 404s. run/start succeeds, so there is a launch, and it has to be filled.
   await serve((req, res) => {
     if (req.url.startsWith('/api/ingest/v2/run/start')) return json(res, 200, { runId: 'run-1' });
     res.writeHead(404).end();
@@ -96,8 +88,7 @@ test('a failed probe no longer silences a run the server accepted', async () => 
 });
 
 test('an SPA shell answering 200 is not mistaken for a healthy service', async () => {
-  // The reason this gate looked fine in production for so long. Checking the
-  // status alone makes any HTML page a passing health check.
+  // Checking the status alone would make any HTML page a passing health check.
   await serve((req, res) => {
     if (req.url.startsWith('/api/ingest/v2/run/start')) return json(res, 500, { error: 'boom' });
     return spaShell(res);
@@ -146,8 +137,8 @@ test('/healthz still works as the fallback', async () => {
 });
 
 test('a trailing slash in serverUrl does not produce a doubled path', async () => {
-  // The probe used the raw option while every other request went through the
-  // client's normalised base, so this one call could ask for //healthz.
+  // The probe builds its own URL rather than going through the client's
+  // normalised base, so it has to strip the trailing slash itself.
   await serve((req, res) => {
     if (req.url.startsWith('/api/ingest/v2/run/start')) return json(res, 200, { runId: 'run-4' });
     if (req.url === '/api/ingest/health') return json(res, 200, { ok: true });
@@ -182,8 +173,7 @@ test('when run/start fails and the service is unreachable, the message says so',
 });
 
 test('a probe that times out does not delay or disable a working run', async () => {
-  // A hung probe is the worst case for a fail-closed gate. It must cost its own
-  // budget and nothing else.
+  // A probe that never answers costs its own 2 second budget and nothing else.
   await serve((req, res) => {
     if (req.url.startsWith('/api/ingest/v2/run/start')) return json(res, 200, { runId: 'run-5' });
     // never answers

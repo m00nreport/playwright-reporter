@@ -19,8 +19,8 @@ import { stripAnsi, nowIso } from './util.mjs';
 export class TestCollector {
   constructor(options = {}) {
     this.testKey = null;
-    // CLIENT-GENERATED UUID - no more waiting for server!
-    // This eliminates the round-trip bottleneck for testId
+    // Generated client-side, so steps can stream before the server has seen this
+    // test. There is no round trip to wait for.
     this.testId = options.testId || crypto.randomUUID();
     this.runId = null;
     this.filePath = null;
@@ -53,13 +53,11 @@ export class TestCollector {
     this.activeSteps.set(step, stepData);
     this.steps.push(stepData);
     
-    // Emit real-time event IMMEDIATELY - no waiting for server response!
-    // testId is now client-generated UUID, available instantly
     if (this.onStepEvent) {
       this.onStepEvent({
         action: 'start',
         runId: this.runId,
-        testId: this.testId,  // Client-generated UUID - always available
+        testId: this.testId,
         stepIndex: stepData.index,
         title: stepData.title,
         category: stepData.category,
@@ -90,12 +88,11 @@ export class TestCollector {
       };
       this.steps.push(newStep);
       
-      // Emit real-time event IMMEDIATELY - testId is client-generated UUID
       if (this.onStepEvent) {
         this.onStepEvent({
           action: 'end',
           runId: this.runId,
-          testId: this.testId,  // Client-generated UUID - always available
+          testId: this.testId,
           stepIndex: newStep.index,
           title: newStep.title,
           category: newStep.category,
@@ -116,12 +113,11 @@ export class TestCollector {
     
     this.activeSteps.delete(step);
     
-    // Emit real-time event IMMEDIATELY - testId is client-generated UUID
     if (this.onStepEvent) {
       this.onStepEvent({
         action: 'end',
         runId: this.runId,
-        testId: this.testId,  // Client-generated UUID - always available
+        testId: this.testId,
         stepIndex: stepData.index,
         title: stepData.title,
         category: stepData.category,
@@ -160,9 +156,9 @@ export class TestCollector {
     return this.steps;
   }
 
-  // Add attachment (async to avoid blocking event loop with large files)
-  // When binaryMode=true, stores raw buffer for multipart upload (no base64!)
-  // For large files (>10MB), stores file path for streaming upload
+  // Add an attachment. Async so reading a large file does not block the event
+  // loop. binaryMode keeps a raw buffer for multipart upload; anything over
+  // LARGE_FILE_THRESHOLD keeps a path instead and is streamed.
   async addAttachment(attachment, testId, runId, binaryMode = true) {
     if (!attachment.body && !attachment.path) return null;
     
@@ -171,14 +167,12 @@ export class TestCollector {
       let contentType = attachment.contentType || 'application/octet-stream';
       
       if (attachment.body) {
-        // The per-file cap applies here too. It used to guard only the path
-        // branch, so test.info().attach('x', { body }) bypassed both it and the
-        // 10 MB streaming threshold: an oversized in-memory attachment was
-        // buffered and shipped whole, which is the exact shape that pins the
-        // ingest service.
+        // The per-file cap applies to an in-memory body as much as to a path.
+        // test.info().attach('x', { body }) never meets the streaming threshold,
+        // so without this an oversized attachment is buffered and sent whole.
         //
-        // Checked BEFORE Buffer.from, because rejecting afterwards would first
-        // allocate a second copy of something we are about to throw away.
+        // Checked before Buffer.from, so a rejected body never costs a second
+        // copy of what we are about to discard.
         const declaredSize = attachment.body.length ?? 0;
         if (declaredSize > MAX_ATTACHMENT_SIZE) {
           const sizeMB = (declaredSize / 1024 / 1024).toFixed(1);
@@ -224,16 +218,15 @@ export class TestCollector {
             return null;
           }
           
-          // Use actual filename from path instead of generic Playwright names (e.g., "screenshot" -> "screenshot.png")
-          // Traces already had this behavior; now all file-based attachments get real filenames
+          // The real filename rather than Playwright's generic label, so
+          // "screenshot" arrives as "screenshot.png".
           name = path.basename(attachment.path);
           
-          // Large file: store path for streaming upload (no buffering!)
-          // Deliberately NOT gated on binaryMode. With it false a large file used
-          // to fall through to readFile and become a base64 string inside the
-          // test/complete JSON - a 150 MB trace becomes ~204 MB of string,
-          // serialized twice, and a failure there is swallowed silently. Size
-          // decides the path; the flag only decides what small files do.
+          // Large file: keep the path and stream it, never buffer it.
+          //
+          // Deliberately not gated on binaryMode. Size alone selects this path;
+          // the flag only decides what small files do. Inlining a 150 MB trace
+          // would put roughly 204 MB of base64 inside the test/complete JSON.
           if (stats.size > LARGE_FILE_THRESHOLD) {
             const attachmentData = {
               id: crypto.randomUUID(),
@@ -274,11 +267,10 @@ export class TestCollector {
             return attachmentData;
           }
         } catch (fileErr) {
-          // File doesn't exist or can't be read
-          // This commonly happens with videos when:
-          // 1. 'retain-on-failure' cleans up temporary files from non-final retry attempts
-          // 2. Race condition where video file is deleted before reporter reads it
-          // 3. Disk space issues during high-concurrency runs
+          // Videos are the usual case: 'retain-on-failure' deletes the artifacts
+          // of a non-final attempt, and the reporter can reach the path just
+          // after. A file that is not there costs its own attachment, nothing
+          // more.
           if (fileErr.code === 'ENOENT') {
             console.warn(`[M00NReporter] Video/attachment file not found: ${attachment.path} - file may have been cleaned up by Playwright`);
           } else {
@@ -294,8 +286,8 @@ export class TestCollector {
     }
   }
 
-  // Build final test payload
-  // When binaryMode=true, excludes attachments (they're uploaded via multipart)
+  // Build the final test payload. In binaryMode the attachments are left out;
+  // they travel over multipart instead.
   buildPayload(result, binaryMode = true) {
     const steps = this.finalizeSteps();
     
@@ -324,10 +316,8 @@ export class TestCollector {
         nestingLevel: s.nestingLevel,
         index: s.index,  // Include step index for proper ordering
       })),
-      // Only include attachments in JSON if NOT using binary mode
-      // Large entries carry a filePath and no data, so emitting them inline would
-      // ship an attachment with nothing in it. They are uploaded separately in
-      // both modes.
+      // Large entries carry a filePath and no data, so inlining one would ship an
+      // attachment with nothing in it. They are uploaded separately in both modes.
       attachments: binaryMode ? [] : this.attachments.filter(a => !a.isLargeFile),
     };
     

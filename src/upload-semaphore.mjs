@@ -1,15 +1,12 @@
-// A counting semaphore for attachment uploads.
+// A counting semaphore for attachment uploads. Without it, 36 tests finishing at
+// once with four attachments each would open 144 parallel uploads against the
+// ingest service and its object store.
 //
-// maxConcurrent is a required argument rather than a default read from the
-// constants, so this file imports nothing at all. Both call sites already pass
-// it explicitly.
-
-// Prevents server/MinIO overload when many tests complete simultaneously
-// With 36 concurrent tests × 4 attachments = 144 potential parallel uploads
-// This limits to MAX_GLOBAL_UPLOAD_CONCURRENCY at a time
+// The limit is supplied by the caller rather than read from the constants, which
+// keeps this file free of imports.
 
 export class UploadSemaphore {
-  constructor(maxConcurrent = MAX_GLOBAL_UPLOAD_CONCURRENCY) {
+  constructor(maxConcurrent) {
     this.max = maxConcurrent;
     this.running = 0;
     this.queue = [];

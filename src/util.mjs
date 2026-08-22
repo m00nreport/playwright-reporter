@@ -1,9 +1,9 @@
-// Small pure helpers: time formatting, tag parsing, and the four functions that
+// Small pure helpers: time formatting, tag parsing, and the functions that
 // derive a test's identity from what Playwright hands the reporter.
 //
-// Identity is the part worth reading twice. getTestKey is stable across retries;
-// getCollectorKey is not, because a retry needs its own collector or the first
-// attempt and the retry write into the same step list.
+// getTestKey is stable across retries; getCollectorKey deliberately is not, so a
+// retry gets its own collector instead of appending to the step list of an
+// attempt that may still be finishing.
 
 export function nowIso(d = new Date()) {
   return d.toISOString();
@@ -40,8 +40,8 @@ export function getTestKey(test) {
   return test.titlePath().filter(Boolean).join(' › ');
 }
 
-// Generate unique collector key that includes retry attempt
-// This prevents race conditions between first run and retry collectors
+// Keyed by attempt, so a retry and a first attempt that overlap keep separate
+// collectors.
 export function getCollectorKey(test, retry = 0) {
   return `${getTestKey(test)}##retry:${retry}`;
 }

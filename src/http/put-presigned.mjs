@@ -1,13 +1,12 @@
 // Uploads a file to a presigned storage URL.
 //
-// A standalone function rather than a method on HttpClient, because every
-// method there attaches X-API-Key and this request must never carry it: the
-// destination is AWS or MinIO, not our ingest service. Keeping it out of the
-// class is what makes "every HttpClient request is authenticated" true without
-// exception.
+// A standalone function rather than a method on HttpClient, because every method
+// there attaches X-API-Key and this request must never carry it: the destination
+// is AWS or MinIO, not our own service. Keeping it outside the class is what
+// makes "every HttpClient request is authenticated" true without exception.
 //
-// Content-Length is bound exactly. Without it undici uses chunked encoding and
-// storage refuses the request.
+// Content-Length is set exactly. Without it undici falls back to chunked
+// encoding, which storage rejects.
 
 import fs from 'fs';
 

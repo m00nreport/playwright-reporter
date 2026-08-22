@@ -1,12 +1,10 @@
 // Uploads a test's attachments, and decides how.
 //
 // Small files go through the ingest service; large ones try a direct PUT to
-// storage first. uploadDirect returns null to mean "fall back and stream this
-// through ingest", and true, false or the string "skipped" to mean the file is
-// settled. That distinction is the whole correctness of the direct path: once
-// the PUT has succeeded the object exists, so falling back after it would
-// store and charge the same file twice. Nothing below a successful PUT may
-// return null.
+// storage first. uploadDirect returns null for "fall back and stream this
+// through ingest", and true, false or 'skipped' for a file that is settled.
+// Once the PUT succeeds the object exists, so nothing past that point may return
+// null: falling back would store and charge the same file twice.
 //
 // The run attachment budget lives here rather than on the reporter, because
 // this is the only thing that learns it has been spent.

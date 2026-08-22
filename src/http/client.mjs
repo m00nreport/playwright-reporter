@@ -171,7 +171,7 @@ export class HttpClient {
     }
   }
 
-  // Upload files via multipart/form-data (no base64 overhead!)
+  // Upload files via multipart/form-data, which avoids base64 expansion.
   async postMultipart(path, fields, files, options = {}) {
     const url = `${this.baseUrl}${path}`;
     const timeout = options.timeout || this.timeout;

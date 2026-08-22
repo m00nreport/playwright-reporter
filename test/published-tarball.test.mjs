@@ -15,10 +15,8 @@ import { fileURLToPath } from 'node:url';
  * says. Detection is otherwise post-publish: someone installs the package and
  * the entry point imports a file that is not there.
  *
- * The same defect class has cost this workspace three outages on the Docker
- * side, where a service copied its files individually and a new one was silently
- * missing from the image. The fix there was a test that walks the real import
- * graph; this is that test for the npm tarball.
+ * So this walks the real import graph from both entry points and checks every
+ * file it reaches against what `npm pack` would actually ship.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));

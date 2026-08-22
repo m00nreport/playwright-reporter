@@ -9,9 +9,9 @@ import { startMockIngest, quietReporter, fakeTest } from './helpers/mock-ingest.
 /**
  * What happens when an attachment is not what the reporter expects.
  *
- * Category 5 of CORNER-CASES.md. Attachments are where this family has cost the
- * most: a per-file cap that guarded one branch of two, and a concurrency bound
- * that did not exist, which together are what pinned the ingest service.
+ * Category 5 of CORNER-CASES.md: hostile filenames, files that are missing,
+ * empty or over the per-file cap, and the two bounds that keep large uploads
+ * from saturating the ingest service.
  *
  * The bar throughout is that a bad attachment costs its own upload and nothing
  * else. Never the run, and never the other attachments.
@@ -77,8 +77,7 @@ test('an empty file is still an attachment', async () => {
 });
 
 test('a file over the per-file cap is skipped by path as well as by body', async () => {
-  // The cap guarded only the path branch once, and only the body branch after the
-  // first fix. Both are asserted here so neither can regress alone.
+  // Both branches carry the cap independently, so both are asserted here.
   const oversized = { name: 'huge.bin', contentType: 'application/octet-stream', path: file('huge.bin', 1024) };
   const stat = fs.statSync(oversized.path);
   Object.defineProperty(stat, 'size', { value: 201 * 1024 * 1024 });
@@ -131,9 +130,9 @@ for (const [label, name] of HOSTILE_NAMES) {
 // -------------------------------------------------------------- concurrency
 
 test('large uploads are bounded well below the general worker count', async () => {
-  // Every byte of a large attachment transits the ingest service on the fallback
-  // path, and that lands on a 0.25 vCPU task. One 150 MB file alone was measured
-  // taking it from a 0.25% floor to 80.86% CPU for a full minute.
+  // On the fallback path every byte of a large attachment transits the ingest
+  // service, which runs on a fraction of a vCPU. A single 150 MB trace can hold
+  // it near capacity for a minute, so a handful in parallel is the ceiling.
   mock.hold('/attachment/stream', 200);
 
   const large = [];
