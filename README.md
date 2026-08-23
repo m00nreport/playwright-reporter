@@ -1,8 +1,9 @@
 # @m00nsolutions/playwright-reporter
 
 [![npm](https://img.shields.io/npm/v/@m00nsolutions/playwright-reporter.svg)](https://www.npmjs.com/package/@m00nsolutions/playwright-reporter)
+[![CI](https://github.com/m00nreport/playwright-reporter/actions/workflows/ci.yml/badge.svg)](https://github.com/m00nreport/playwright-reporter/actions/workflows/ci.yml)
 [![node](https://img.shields.io/node/v/@m00nsolutions/playwright-reporter.svg)](https://www.npmjs.com/package/@m00nsolutions/playwright-reporter)
-[![license](https://img.shields.io/npm/l/@m00nsolutions/playwright-reporter.svg)](https://www.npmjs.com/package/@m00nsolutions/playwright-reporter)
+[![license](https://img.shields.io/npm/l/@m00nsolutions/playwright-reporter.svg)](https://github.com/m00nreport/playwright-reporter/blob/main/LICENSE)
 
 Official Playwright reporter for [M00N Report](https://m00nreport.com), an AI-native test management platform. Steps, screenshots, videos, traces and retries land in M00N Report while the run is still executing, and each result can carry the manual test case it covers.
 
