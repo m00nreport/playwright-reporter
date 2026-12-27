@@ -13,6 +13,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 
 import { PERMANENT_ERROR_CODES, STREAM_UPLOAD_TIMEOUT } from '../constants.mjs';
+import { ServerPause } from './server-pause.mjs';
 
 /**
  * Reads a 2xx body.
@@ -61,6 +62,8 @@ function safeContentType(value) {
   return /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : 'application/octet-stream';
 }
 
+const GAVE_UP = 'gave up waiting for the server to take more requests';
+
 export class HttpClient {
   constructor(baseUrl, options = {}) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
@@ -71,6 +74,9 @@ export class HttpClient {
     this.perfTracker = options.perfTracker || null;
     this.verbose = options.verbose || false;
     this.fileLogger = options.fileLogger || null;
+    this.pause = new ServerPause((seconds) => {
+      this.logger('warn', `The server takes no more requests for ${seconds}s. Results wait for it.`);
+    });
   }
 
   async post(path, body, options = {}) {
@@ -90,6 +96,7 @@ export class HttpClient {
     }
     
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      if (!await this.pause.turn()) return { error: GAVE_UP, serviceUnavailable: true };
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeout);
       
@@ -110,6 +117,7 @@ export class HttpClient {
         });
         
         if (response.ok) {
+          this.pause.postpones(response);
           const duration = endTiming(bodySize);
           if (this.verbose) {
             this.logger('perf', `POST ${path} completed in ${Math.round(duration)}ms (${bodySize} bytes)`);
@@ -133,6 +141,10 @@ export class HttpClient {
         if (PERMANENT_ERROR_CODES.has(errorData.code)) {
           endTiming(0);
           return { error: errorData.code, code: errorData.code, permanent: true, ...errorData };
+        }
+        if (this.pause.postpones(response)) {
+          attempt--; // not a failed one
+          continue;
         }
         
         // Transient error - retry if we have attempts left
@@ -195,6 +207,8 @@ export class HttpClient {
   // Fire-and-forget with keepalive (for process exit scenarios)
   // Designed to NEVER throw - all errors are silently caught
   fire(path, body) {
+    // Not worth a place in the queue: test/complete says all of it again.
+    if (this.pause.active) return;
     try {
       const url = `${this.baseUrl}${path}`;
       const headers = { 'Content-Type': 'application/json' };
@@ -214,6 +228,8 @@ export class HttpClient {
         headers,
         body: bodyJson,
         keepalive: true,
+      }).then((response) => {
+        this.pause.postpones(response);
       }).catch(() => {
         // Silently ignore all errors - this is fire-and-forget
       });
@@ -236,6 +252,7 @@ export class HttpClient {
     const endTiming = this.perfTracker?.time('httpMultipart') || (() => 0);
     
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      if (!await this.pause.turn()) return { error: GAVE_UP, serviceUnavailable: true };
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeout);
       
@@ -288,6 +305,7 @@ export class HttpClient {
         });
         
         if (response.ok) {
+          this.pause.postpones(response);
           const duration = endTiming(totalSize);
           if (this.verbose) {
             const speed = totalSize > 0 ? ((totalSize / 1024) / (duration / 1000)).toFixed(1) : 0;
@@ -314,6 +332,10 @@ export class HttpClient {
         if (PERMANENT_ERROR_CODES.has(errorData.code)) {
           endTiming(0);
           return { error: errorData.code, code: errorData.code, permanent: true, ...errorData };
+        }
+        if (this.pause.postpones(response)) {
+          attempt--; // not a failed one
+          continue;
         }
         
         if (attempt < maxRetries) {
@@ -384,6 +406,7 @@ export class HttpClient {
     let fileSize = 0;
     
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      if (!await this.pause.turn()) return { error: GAVE_UP, serviceUnavailable: true };
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeout);
       
@@ -456,6 +479,7 @@ export class HttpClient {
         });
         
         if (response.ok) {
+          this.pause.postpones(response);
           const duration = endTiming(fileSize);
           if (this.verbose) {
             const speed = fileSize > 0 ? ((fileSize / 1024 / 1024) / (duration / 1000)).toFixed(1) : 0;
@@ -482,6 +506,10 @@ export class HttpClient {
         if (PERMANENT_ERROR_CODES.has(errorData.code)) {
           endTiming(0);
           return { error: errorData.code, code: errorData.code, permanent: true, ...errorData };
+        }
+        if (this.pause.postpones(response)) {
+          attempt--; // not a failed one
+          continue;
         }
         
         if (attempt < maxRetries) {

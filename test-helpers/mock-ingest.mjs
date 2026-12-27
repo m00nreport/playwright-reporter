@@ -20,6 +20,8 @@ export async function startMockIngest(options = {}) {
   /** path fragment -> milliseconds */
   const holds = new Map();
   const routes = new Map();
+  /** { max, ms, taken, until }: how many requests the server takes in one window */
+  let limit = null;
 
   let inFlight = 0;
   let peakConcurrency = 0;
@@ -46,17 +48,28 @@ export async function startMockIngest(options = {}) {
       const hold = matching(holds, url);
       if (hold) await new Promise((resolve) => setTimeout(resolve, hold));
 
+      if (limit && req.method === 'POST') {
+        if (Date.now() >= limit.until) Object.assign(limit, { taken: 0, until: Date.now() + limit.ms });
+        limit.taken += 1;
+        if (limit.taken > limit.max) {
+          inFlight -= 1;
+          requests.find((r) => r.body === parsed && r.rawBody === body && !r.refused).refused = true;
+          const seconds = Math.ceil((limit.until - Date.now()) / 1000);
+          return respond(res, limit.status, { error: 'Too Many Requests' }, undefined, { 'Retry-After': String(seconds) });
+        }
+      }
+
       const failure = matching(failures, url);
       if (failure && failure.remaining > 0) {
         failure.remaining -= 1;
         inFlight -= 1;
-        return respond(res, failure.status, failure.body);
+        return respond(res, failure.status, failure.body, undefined, failure.headers);
       }
 
       const route = matching(routes, url);
       if (route) {
         inFlight -= 1;
-        return respond(res, route.status, route.body, route.contentType);
+        return respond(res, route.status, route.body, route.contentType, route.headers);
       }
 
       inFlight -= 1;
@@ -83,13 +96,23 @@ export async function startMockIngest(options = {}) {
     },
 
     /** Answer the next `times` requests to this path with a failure. */
-    failNext(fragment, times, status = 500, body = { error: 'boom' }) {
-      failures.set(fragment, { remaining: times, status, body });
+    failNext(fragment, times, status = 500, body = { error: 'boom' }, headers = {}) {
+      failures.set(fragment, { remaining: times, status, body, headers });
+    },
+
+    /** Take `max` requests in every window of `ms`, and refuse the rest the way ingest does. */
+    limitTo(max, ms, status = 500) {
+      limit = { max, ms, status, taken: 0, until: 0 };
+    },
+
+    /** What the server took, in the order it came. */
+    takenOf(fragment) {
+      return requests.filter((r) => (r.url || '').includes(fragment) && !r.refused);
     },
 
     /** Answer every request to this path with a fixed response, until cleared. */
-    route(fragment, status, body, contentType) {
-      routes.set(fragment, { status, body, contentType });
+    route(fragment, status, body, contentType, headers = {}) {
+      routes.set(fragment, { status, body, contentType, headers });
     },
 
     /** Hold every request to this path open, so uploads genuinely overlap. */
@@ -105,6 +128,7 @@ export async function startMockIngest(options = {}) {
     reset() {
       requests.length = 0;
       failures.clear();
+      limit = null;
       holds.clear();
       routes.clear();
       peakConcurrency = 0;
@@ -127,9 +151,9 @@ function matching(map, url) {
   return null;
 }
 
-function respond(res, status, body, contentType) {
+function respond(res, status, body, contentType, headers = {}) {
   const payload = typeof body === 'string' ? body : JSON.stringify(body ?? {});
-  res.writeHead(status, { 'Content-Type': contentType || 'application/json' });
+  res.writeHead(status, { 'Content-Type': contentType || 'application/json', ...headers });
   res.end(payload);
 }
 

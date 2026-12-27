@@ -10,15 +10,16 @@
  * M00N Report recognizes on a launch card (branch, commit, pipeline, etc.).
  * User-provided attributes always take precedence over auto-detected ones.
  */
-export function detectCIAttributes() {
-  const env = process.env;
+export function detectCIAttributes(env = process.env) {
   const attrs = {};
 
   if (env.GITHUB_ACTIONS) {
     if (env.GITHUB_WORKFLOW)    attrs.pipeline = env.GITHUB_WORKFLOW;
     if (env.GITHUB_RUN_NUMBER)  attrs.build_number = env.GITHUB_RUN_NUMBER;
     if (env.GITHUB_SHA)         attrs.commit = env.GITHUB_SHA;
-    if (env.GITHUB_REF_NAME)    attrs.branch = env.GITHUB_REF_NAME;
+    // A pull request is built from "12/merge"; its own branch is the head
+    if (env.GITHUB_HEAD_REF)    attrs.branch = env.GITHUB_HEAD_REF;
+    else if (env.GITHUB_REF_NAME) attrs.branch = env.GITHUB_REF_NAME;
     else if (env.GITHUB_REF)    attrs.branch = env.GITHUB_REF.replace(/^refs\/heads\//, '');
     if (env.GITHUB_EVENT_NAME)  attrs.trigger = env.GITHUB_EVENT_NAME;
     if (env.GITHUB_ACTOR)       attrs.triggered_by = env.GITHUB_ACTOR;
@@ -39,7 +40,8 @@ export function detectCIAttributes() {
     if (env.BUILD_NUMBER)  attrs.build_number = env.BUILD_NUMBER;
     if (env.BUILD_URL)     attrs.build_url = env.BUILD_URL;
     if (env.GIT_COMMIT)    attrs.commit = env.GIT_COMMIT;
-    if (env.BRANCH_NAME)   attrs.branch = env.BRANCH_NAME;
+    if (env.CHANGE_BRANCH) attrs.branch = env.CHANGE_BRANCH; // BRANCH_NAME of a pull request is "PR-12"
+    else if (env.BRANCH_NAME) attrs.branch = env.BRANCH_NAME;
     else if (env.GIT_BRANCH) attrs.branch = env.GIT_BRANCH;
   } else if (env.BITBUCKET_PIPELINE_UUID) {
     if (env.BITBUCKET_BUILD_NUMBER) attrs.build_number = env.BITBUCKET_BUILD_NUMBER;
@@ -52,7 +54,8 @@ export function detectCIAttributes() {
     if (env.BUILD_DEFINITIONNAME) attrs.pipeline = env.BUILD_DEFINITIONNAME;
     if (env.BUILD_BUILDNUMBER)    attrs.build_number = env.BUILD_BUILDNUMBER;
     if (env.BUILD_SOURCEVERSION)  attrs.commit = env.BUILD_SOURCEVERSION;
-    if (env.BUILD_SOURCEBRANCH)   attrs.branch = env.BUILD_SOURCEBRANCH.replace(/^refs\/heads\//, '');
+    const branch = env.SYSTEM_PULLREQUEST_SOURCEBRANCH || env.BUILD_SOURCEBRANCH;
+    if (branch)                   attrs.branch = branch.replace(/^refs\/heads\//, '');
     if (env.BUILD_REASON)         attrs.trigger = env.BUILD_REASON;
     if (env.SYSTEM_TEAMFOUNDATIONSERVERURI && env.SYSTEM_TEAMPROJECT && env.BUILD_BUILDID) {
       attrs.build_url = `${env.SYSTEM_TEAMFOUNDATIONSERVERURI}${env.SYSTEM_TEAMPROJECT}/_build/results?buildId=${env.BUILD_BUILDID}`;
@@ -68,7 +71,9 @@ export function detectCIAttributes() {
     if (env.TRAVIS_BUILD_NUMBER) attrs.build_number = env.TRAVIS_BUILD_NUMBER;
     if (env.TRAVIS_BUILD_WEB_URL) attrs.build_url = env.TRAVIS_BUILD_WEB_URL;
     if (env.TRAVIS_COMMIT)       attrs.commit = env.TRAVIS_COMMIT;
-    if (env.TRAVIS_BRANCH)       attrs.branch = env.TRAVIS_BRANCH;
+    // TRAVIS_BRANCH of a pull request is the branch it goes into
+    if (env.TRAVIS_PULL_REQUEST_BRANCH) attrs.branch = env.TRAVIS_PULL_REQUEST_BRANCH;
+    else if (env.TRAVIS_BRANCH)  attrs.branch = env.TRAVIS_BRANCH;
     if (env.TRAVIS_EVENT_TYPE)   attrs.trigger = env.TRAVIS_EVENT_TYPE;
   }
 
