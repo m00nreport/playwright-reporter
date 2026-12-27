@@ -30,7 +30,7 @@ npm install --save-dev @m00nsolutions/playwright-reporter
 
 ### 1. Get your API key
 
-In M00N Report, open **Project Settings -> API Keys** and copy the key. It starts with `m00n_` followed by 48 hex characters, and it identifies both the organization and the project, so nothing else needs configuring.
+In M00N Report, open **Settings -> Projects** and press **Make a key** in the line of your project. It starts with `m00n_` followed by 48 hex characters, and it identifies both the organization and the project, so nothing else needs configuring.
 
 Keep it out of the repository. In CI it belongs in a secret; locally, in an environment variable.
 
@@ -205,7 +205,7 @@ GitHub Actions, GitLab CI, Jenkins, Bitbucket Pipelines, Azure DevOps, CircleCI 
 | `trigger` | GitHub Actions, GitLab CI, Azure DevOps, Travis |
 | `triggered_by` | GitHub Actions, GitLab CI, CircleCI only (recount: `grep -c triggered_by src/ci-attributes.mjs`) |
 
-Detected values stand under the name of the launch. If you rely on `triggered_by` on one of the other four providers, set it yourself in `attributes` - anything you put there overrides a detected value, and any key you invent is passed through and displayed.
+Detected values stand under the name of the launch. If you rely on `triggered_by` on one of the other four providers, set it yourself in `attributes` - anything you put there overrides a detected value, and any key you invent is passed through and displayed. A pull request is filed under its own branch, not under the merge ref the CI builds.
 
 ```yaml
 # .github/workflows/tests.yml
@@ -247,6 +247,7 @@ Every message below is printed by the reporter and prefixed `[M00NReporter]`. Th
 | `Server unavailable (<serverUrl>). Reporter disabled - tests will continue without reporting.` | Starting the run failed **and** neither `GET {serverUrl}/api/ingest/health` nor `GET {serverUrl}/healthz` answered a body of `{"ok":true}` within 2 seconds (`grep -n 'AbortSignal.timeout' src/reporter.mjs`). A wrong URL or port. The probe is advisory: it never disables anything by itself, it only chooses between this message and the `Failed to start run:` one below. |
 | `Failed to start run: <error>. Reporter disabled - tests will continue without reporting.` | The server is alive but answered with something other than a run. Three attempts were made first, so this is not a blip. |
 | `The server did not answer in time to start the run. Nothing was reported.` | The run was already over, and the server had neither accepted nor refused it 15 seconds later (`grep -n 'END_RUN_START_WAIT_TIMEOUT =' src/constants.mjs`). |
+| `The server takes no more requests for ...s. Results wait for it.` | Your organization sent more requests in a minute than the server takes. Nothing is lost: the results wait and are sent afterwards, so the run can end up to a minute later. |
 | `Reporting service appears unavailable. Continuing tests without reporting.` | A result failed to post mid-run. One success resets the count; five consecutive failures print `Multiple service failures detected. Disabling reporter for remaining tests.` and stop reporting for the rest of the run (`grep -n '_serviceUnavailableCount >=' src/reporter.mjs`). |
 | `Attachment skipped: "<name>" (N.NMB) exceeds 200MB limit.` | One file over the per-file cap. Nothing else is affected. |
 | `Attachment skipped: run attachment limit reached (X/Y MB used). Remaining attachments for this run will be skipped.` | The plan's attachment budget for this run is spent. Every remaining attachment of the run is skipped, queued ones included. Results and steps keep reporting. |
@@ -264,7 +265,7 @@ Twelve server codes are never retried, and the warning prints the code by itself
 |---|---|
 | `API_KEY_REQUIRED` | The request carried no `X-API-Key` header. |
 | `INVALID_API_KEY_FORMAT` | The key does not start with `m00n_`. Usually the wrong secret was wired in; an empty one is caught earlier, by `"apiKey" is required`. |
-| `INVALID_API_KEY` | Well-formed but unknown or revoked. A key truncated by a CI secret still has the prefix, so it lands here rather than on the format error. Regenerate it in Project Settings. |
+| `INVALID_API_KEY` | Well-formed but unknown or revoked. A key truncated by a CI secret still has the prefix, so it lands here rather than on the format error. Make a new one in Settings -> Projects. |
 | `SUBSCRIPTION_INACTIVE` | The organization's subscription is paused or canceled, and the service is not accepting results. |
 | `RUN_NOT_FOUND` | The run id is unknown to the server. |
 | `RUN_ACCESS_DENIED` | The run belongs to a different organization than the API key does. |
