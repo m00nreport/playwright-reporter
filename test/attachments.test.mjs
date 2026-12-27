@@ -47,6 +47,23 @@ beforeEach(async () => {
   collector = [...reporter.collectors.values()][0];
 });
 
+// ------------------------------------------------------------ names
+
+test('a file keeps the name it was attached under, and a bare label gets the real one', async () => {
+  // Playwright copies an attached file to "<name>-<hash>.<ext>".
+  const copy = file('report-txt-4cc19d2adea3b43774c12240df1aa75ff773fcd5.txt', 4);
+  const large = file('dump-bin-4cc19d2a.bin', 11 * 1024 * 1024);
+  const shot = file('test-failed-1.png', 4);
+
+  const add = (name, target) => collector.addAttachment(
+    { name, contentType: 'text/plain', path: target }, collector.testId, reporter.runId, true);
+
+  assert.equal((await add('report.txt', copy)).name, 'report.txt');
+  assert.equal((await add('dump.bin', large)).name, 'dump.bin');
+  assert.equal((await add('screenshot', shot)).name, 'test-failed-1.png');
+  assert.equal((await add('v1.2', shot)).name, 'test-failed-1.png', 'a dot is not an extension');
+});
+
 // ------------------------------------------------------------ hostile inputs
 
 test('a missing file is skipped, and nothing else is', async () => {

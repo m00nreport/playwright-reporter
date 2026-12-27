@@ -220,8 +220,12 @@ export class TestCollector {
           }
           
           // The real filename rather than Playwright's generic label, so
-          // "screenshot" arrives as "screenshot.png".
-          name = path.basename(attachment.path);
+          // "screenshot" arrives as "screenshot.png". A name that has the
+          // extension already is the author's: Playwright's copy has a hash in it.
+          const extension = path.extname(attachment.path);
+          if (!extension || path.extname(name).toLowerCase() !== extension.toLowerCase()) {
+            name = path.basename(attachment.path);
+          }
           
           // Large file: keep the path and stream it, never buffer it.
           //
