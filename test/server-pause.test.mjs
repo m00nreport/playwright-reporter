@@ -78,14 +78,48 @@ test('a refusal of a request nobody waits for starts the pause as well', async (
   assert.equal(http.pause.active, true);
 });
 
-test('a server that only ever asks to wait is down, not busy', async () => {
+test('a request that is refused again waits again', async () => {
+  // Other runs of the organization can take the whole of the next minute as well.
   const http = client();
-  mock.route('/test/complete', 503, { error: 'unavailable' }, undefined, { 'Retry-After': '1' });
+  mock.failNext('/test/complete', 3, 500, {}, { 'Retry-After': '1' });
 
-  const resp = await http.post(COMPLETE, {});
+  assert.equal((await http.post(COMPLETE, {}, { noRetry: true })).ok, true);
+  assert.equal(mock.countOf('/test/complete'), 4);
+});
 
-  assert.equal(resp.serviceUnavailable, true);
-  assert.equal(mock.countOf('/test/complete'), 4, 'one pause, then the usual three attempts');
+test('a server that asks to wait for minutes and answers nothing is down', () => {
+  const pause = new ServerPause();
+  const refuse = () => { pause.until = 0; return pause.postpones(answer(500, '60')); };
+
+  assert.deepEqual([refuse(), refuse(), refuse(), refuse()], [true, true, true, false]);
+
+  pause.postpones(answer(200, ''));
+  assert.equal(refuse(), true, 'one answer, and it is only busy again');
+});
+
+test('a server that is being maintained is down at once, whatever it asks for', async () => {
+  const http = client();
+  for (const status of [502, 503, 504]) {
+    mock.reset();
+    mock.route('/test/complete', status, {}, undefined, { 'Retry-After': '60' });
+    const startedAt = Date.now();
+
+    assert.equal((await http.post(COMPLETE, {}, { noRetry: true })).serviceUnavailable, true);
+    assert.ok(Date.now() - startedAt < 2000);
+  }
+});
+
+test('what stands in line is given up at once when there is nothing to wait for', async () => {
+  const http = client();
+  mock.failNext('/test/complete', 1, 500, {}, { 'Retry-After': '30' });
+  const line = Array.from({ length: 20 }, () => http.post(COMPLETE, {}));
+  while (!http.pause.active) await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 200));
+
+  http.pause.release();
+
+  assert.ok((await Promise.all(line)).filter((a) => a.serviceUnavailable).length > 0);
+  assert.equal((await http.post('/api/ingest/v2/run/end', {})).ok, true, 'the launch can still be closed');
 });
 
 test('a pause that cannot be read is no pause', async () => {
@@ -125,6 +159,27 @@ test('without a pause the end of the run waits as long as it was told', async ()
   assert.ok(Date.now() - startedAt < 1500);
 });
 
+test('no pause moves the end of the run past its last moment', async () => {
+  const pause = new ServerPause();
+  pause.postpones(answer(500, '30'));
+  const waiting = pause.turn();
+  const startedAt = Date.now();
+
+  assert.equal(await pause.settle([waiting], 100, performance.now() + 400), 'timeout');
+  assert.ok(Date.now() - startedAt < 2000);
+  assert.equal(await waiting, false, 'and the line is given up');
+});
+
+test('the line keeps its order', async () => {
+  const pause = new ServerPause();
+  pause.postpones(answer(500, '1'));
+  const order = [];
+
+  await Promise.all(Array.from({ length: 20 }, async (_, n) => { await pause.turn(); order.push(n); }));
+
+  assert.deepEqual(order, Array.from({ length: 20 }, (_, n) => n));
+});
+
 function answer(status, retryAfter) {
   return new Response('{}', { status, headers: { 'Retry-After': retryAfter } });
 }
@@ -149,4 +204,20 @@ test('a suite over the limit is reported whole, files included, and the run ends
   assert.equal(mock.takenOf('/test/complete').length, 60);
   assert.equal(mock.takenOf('/attachment/upload').length, 10);
   assert.ok(mock.takenOf('/').at(-1).url.endsWith('/run/end'));
+});
+
+test('a result that is still in line is not reported as interrupted', async () => {
+  const reporter = quietReporter(M00NReporter, mock);
+  await reporter.onBegin({ projects: [], rootDir: '/repo' }, { allTests: () => [] });
+  const [done, cut] = [fakeTest('done'), fakeTest('cut')];
+  for (const t of [done, cut]) await reporter.onTestBegin(t, fakeResult({ startTime: new Date() }));
+  mock.hold('/test/complete', 700);
+  const settle = reporter.http.pause.settle.bind(reporter.http.pause);
+  reporter.http.pause.settle = (promises) => settle(promises, 200);
+  reporter.onTestEnd(done, fakeResult({ startTime: new Date() }));
+
+  await reporter.onEnd({ status: 'interrupted' });
+
+  assert.deepEqual(mock.takenOf('/test/complete').map((r) => [r.body.titlePath.at(-1), r.body.status]),
+    [['done', 'passed'], ['cut', 'interrupted']]);
 });

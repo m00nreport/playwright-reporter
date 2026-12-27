@@ -29,6 +29,7 @@ import {
   stripAnsi,
 } from './util.mjs';
 import { HttpClient } from './http/client.mjs';
+import { MAX_SETTLE_MS } from './http/server-pause.mjs';
 import { TestCollector } from './collector.mjs';
 import { failuresOutsideTests, isStopNote } from './outside-errors.mjs';
 import { printSummary, writePerformanceReport } from './summary.mjs';
@@ -545,6 +546,7 @@ export default class M00NReporter {
       return;
     }
     
+    collector.ending = true;
     const testEndStart = performance.now();
     
     // Log attachment info for debugging
@@ -598,6 +600,7 @@ export default class M00NReporter {
           if (this._serviceUnavailableCount >= 5) {
             this.log('warn', 'Multiple service failures detected. Disabling reporter for remaining tests.');
             this.disabled = true;
+            this.http.pause.release();
           }
         }
       } else {
@@ -764,6 +767,7 @@ export default class M00NReporter {
     }
     
     const runEndStart = performance.now();
+    const endsAt = runEndStart + MAX_SETTLE_MS;
     
     try {
       this.perfTracker.snapshotMemory('run_ending');
@@ -801,7 +805,7 @@ export default class M00NReporter {
         const waitStart = performance.now();
         
         try {
-          const waitResult = await this.http.pause.settle(this.activeTestEndPromises, 60000);
+          const waitResult = await this.http.pause.settle(this.activeTestEndPromises, 60000, endsAt);
           
           if (this.verbose) {
             this.log('perf', `Test reporting wait completed in ${Math.round(performance.now() - waitStart)}ms`);
@@ -833,7 +837,7 @@ export default class M00NReporter {
             queuedUploads: semStats.queued,
           });
           
-          const uploadWaitResult = await this.http.pause.settle(this.pendingAttachmentUploads, END_UPLOAD_WAIT_TIMEOUT);
+          const uploadWaitResult = await this.http.pause.settle(this.pendingAttachmentUploads, END_UPLOAD_WAIT_TIMEOUT, endsAt);
           
           const attachmentWaitDuration = Math.round(performance.now() - attachmentWaitStart);
           
@@ -886,10 +890,15 @@ export default class M00NReporter {
       
       // Check if any collectors are still active (tests that never completed)
       // and try to report them as incomplete
+      // A test that has ended is not one of them, even if its result is still on
+      // the way: the server would keep "interrupted" over it.
+      for (const [key, collector] of this.collectors) {
+        if (collector.ending) this.collectors.delete(key);
+      }
       if (this.collectors.size > 0) {
         try {
           this.log('warn', `${this.collectors.size} test(s) incomplete - attempting to report...`);
-          await this.reportIncompleteTests();
+          await this.http.pause.settle([this.reportIncompleteTests()], 60000, endsAt);
         } catch (e) {
           this.log('warn', `Failed to report incomplete tests: ${e.message}`);
         }

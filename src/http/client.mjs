@@ -62,6 +62,8 @@ function safeContentType(value) {
   return /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : 'application/octet-stream';
 }
 
+const GAVE_UP = 'gave up waiting for the server to take more requests';
+
 export class HttpClient {
   constructor(baseUrl, options = {}) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
@@ -94,7 +96,7 @@ export class HttpClient {
     }
     
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      await this.pause.turn();
+      if (!await this.pause.turn()) return { error: GAVE_UP, serviceUnavailable: true };
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeout);
       
@@ -250,7 +252,7 @@ export class HttpClient {
     const endTiming = this.perfTracker?.time('httpMultipart') || (() => 0);
     
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      await this.pause.turn();
+      if (!await this.pause.turn()) return { error: GAVE_UP, serviceUnavailable: true };
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeout);
       
@@ -404,7 +406,7 @@ export class HttpClient {
     let fileSize = 0;
     
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      await this.pause.turn();
+      if (!await this.pause.turn()) return { error: GAVE_UP, serviceUnavailable: true };
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), timeout);
       
