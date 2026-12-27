@@ -20,15 +20,24 @@ export function parseTags(tags) {
   return [];
 }
 
-export function extractAnnotations(test) {
-  const result = {};
-  const caseIdAnn = test?.annotations?.find(a => a?.type === 'caseId')?.description;
-  if (caseIdAnn) result.caseId = String(caseIdAnn);
-  
-  const tagsAnn = test?.annotations?.find(a => a?.type === 'tags')?.description;
-  if (tagsAnn) result.tags = Array.isArray(tagsAnn) ? tagsAnn : [tagsAnn];
-  
-  return result;
+/**
+ * The case ids and tags among the annotations of a test.
+ *
+ * Several annotations of one type add up. The first case is the main one.
+ */
+export function extractAnnotations(annotations) {
+  const valuesOf = (type) => [...new Set((annotations || [])
+    .filter(a => a?.type === type)
+    .flatMap(a => a.description)
+    .flatMap(value => parseTags(typeof value === 'number' ? String(value) : value)))];
+
+  const caseIds = valuesOf('caseId');
+  const tags = valuesOf('tags');
+  return {
+    ...(caseIds.length > 0 && { caseId: caseIds[0] }),
+    ...(caseIds.length > 1 && { caseIds }),
+    ...(tags.length > 0 && { tags }),
+  };
 }
 
 /**

@@ -86,7 +86,7 @@ Every option is passed in the reporter tuple. The reporter reads no environment 
 |---|---|---|---|
 | `serverUrl` | `string` | **required** | M00N Report URL. Without it the reporter disables itself and the run continues unreported. |
 | `apiKey` | `string` | **required** | Project API key. Identifies both organization and project. |
-| `launch` | `string` | `'Run {date}'` | Title for this run, shown on the launch card |
+| `launch` | `string` | `'Run {date}'` | Name of the launch |
 | `tags` | `string[] \| string` | `[]` | Tags for the run. A comma-separated string works too. |
 | `attributes` | `object` | `{}` | Custom metadata, merged over anything auto-detected from CI. Anything you set here wins. |
 | `realtime` | `boolean` | `true` | Stream steps as they execute instead of only at test end |
@@ -175,18 +175,24 @@ A failing `afterAll` is not one of them. Playwright puts its error into the resu
 
 ## Linking Tests to Cases
 
-A `caseId` annotation attaches the result to a manual test case, which is what turns a run into coverage rather than a list of green ticks. A `tags` annotation adds per-test tags on top of the run-level `tags` option.
+A `caseId` annotation attaches the result to a manual test case, which is what turns a run into coverage rather than a list of green ticks. A `tags` annotation adds per-test tags on top of the run-level `tags` option. Both work on the definition of a test, in a hook and in its body.
 
 ```typescript
-test('checkout rejects an expired card', async ({ page }) => {
-  test.info().annotations.push({ type: 'caseId', description: '42' });
-  test.info().annotations.push({ type: 'tags', description: ['payments', 'smoke'] });
-
-  // ...
+test('checkout rejects an expired card', {
+  // Playwright 1.42 or later
+  annotation: [
+    { type: 'caseId', description: '1017' },
+    { type: 'tags', description: 'payments, smoke' },
+  ],
+}, async ({ page }) => {
+  // or while the test runs
+  test.info().annotations.push({ type: 'caseId', description: '1018' });
 });
 ```
 
-`caseId` is the case's internal id, not the `TC-42` number shown in the UI. Open the case in M00N Report and take the id from the address bar.
+A test with several `caseId`s is linked to all of them, and the first is its main case.
+
+`caseId` is the case's internal id, not the `TC-42` number shown in the UI. It is the number in the link that **Copy a link to share** gives for the case (`/share/case/1017`). To link by the number you see, put `[TC-42]` into the title of the test instead.
 
 ## CI Auto-Detection
 
@@ -199,7 +205,7 @@ GitHub Actions, GitLab CI, Jenkins, Bitbucket Pipelines, Azure DevOps, CircleCI 
 | `trigger` | GitHub Actions, GitLab CI, Azure DevOps, Travis |
 | `triggered_by` | GitHub Actions, GitLab CI, CircleCI only (recount: `grep -c triggered_by src/ci-attributes.mjs`) |
 
-Detected values are attached to the run and shown on the launch card. If you rely on `triggered_by` on one of the other four providers, set it yourself in `attributes` - anything you put there overrides a detected value, and any key you invent is passed through and displayed.
+Detected values stand under the name of the launch. If you rely on `triggered_by` on one of the other four providers, set it yourself in `attributes` - anything you put there overrides a detected value, and any key you invent is passed through and displayed.
 
 ```yaml
 # .github/workflows/tests.yml

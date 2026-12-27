@@ -412,7 +412,7 @@ export default class M00NReporter {
       collector.runId = this.runId;
       collector.filePath = getFilePath(test);
       collector.titlePath = test.titlePath();
-      collector.annotations = extractAnnotations(test);
+      collector.annotations = extractAnnotations(test.annotations);
       collector.retry = result.retry || 0;
       collector.startedAt = nowIso(result.startTime || new Date());
       collector._perfStartTime = performance.now();  // Track test duration for perf
@@ -491,7 +491,13 @@ export default class M00NReporter {
     // and the next one changes it.
     try {
       const collector = this.collectors.get(getCollectorKey(test, result.retry || 0));
-      if (collector) collector.expectedStatus = test.expectedStatus;
+      if (collector) {
+        collector.expectedStatus = test.expectedStatus;
+        // Read again: a test can push annotations while it runs. Playwright 1.52 and
+        // later keep those of an attempt on its result, which stays empty when no
+        // worker reports the end: after a crash, or for a test that never ran.
+        collector.annotations = extractAnnotations(result.annotations?.length ? result.annotations : test.annotations);
+      }
     } catch {
       // _doTestEnd meets the same problem and records it
     }
@@ -988,6 +994,7 @@ export default class M00NReporter {
         runId: collector.runId,
         titlePath: collector.titlePath,
         filePath: collector.filePath,
+        annotations: collector.annotations,
         retry: collector.retry,
         startedAt: collector.startedAt,
         endedAt: nowIso(),
