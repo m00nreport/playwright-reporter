@@ -16,7 +16,7 @@ Official Playwright reporter for [M00N Report](https://m00nreport.com), an AI-na
 
 ## Requirements
 
-Node 18 or newer, and `@playwright/test` 1.40 or newer (recount: `grep -nE '"node"|"@playwright/test"' package.json`).
+Node 20 or newer, and `@playwright/test` 1.40 or newer (recount: `grep -nE '"node"|"@playwright/test"' package.json`).
 
 The Playwright floor is a peer dependency, so npm refuses the install on an older version. Nothing checks it at runtime - the reporter never imports `@playwright/test` - so `--legacy-peer-deps` installs anyway, and any hook that older Playwright does not call simply never fires.
 
@@ -156,6 +156,23 @@ export default defineConfig({
 });
 ```
 
+## Expected Failures
+
+A test marked with `test.fail()` is reported the way Playwright judges it. When it fails, it is a pass, and its error is not sent as a failure; the steps still show where it stopped. When it passes, it is a failure with Playwright's own words: `Expected to fail, but passed.` A marked test that times out is still a timeout.
+
+## Errors Outside of a Test
+
+Some errors belong to no test: a global setup or teardown, the teardown of a worker fixture, a spec file that does not load, a web server that does not start, a run without tests. Each file they point to gets one failed result, `Error outside of a test`, with every error of that file in it. An error that points to no file is filed under the Playwright config.
+
+They are not tests, so the Run Summary counts them on a line of their own, which appears only when there are any:
+
+```
+  Tests:        24/24 reported
+  Outside tests: 1/1 failures reported
+```
+
+A failing `afterAll` is not one of them. Playwright puts its error into the result of the last test before it.
+
 ## Linking Tests to Cases
 
 A `caseId` annotation attaches the result to a manual test case, which is what turns a run into coverage rather than a list of green ticks. A `tags` annotation adds per-test tags on top of the run-level `tags` option.
@@ -223,6 +240,7 @@ Every message below is printed by the reporter and prefixed `[M00NReporter]`. Th
 | `INVALID_API_KEY. Reporter disabled - tests will continue without reporting.` | The server refused the run with an error no retry can fix, and the message is the bare code. See [Permanent error codes](#permanent-error-codes) for what each one means. |
 | `Server unavailable (<serverUrl>). Reporter disabled - tests will continue without reporting.` | Starting the run failed **and** neither `GET {serverUrl}/api/ingest/health` nor `GET {serverUrl}/healthz` answered a body of `{"ok":true}` within 2 seconds (`grep -n 'AbortSignal.timeout' src/reporter.mjs`). A wrong URL or port. The probe is advisory: it never disables anything by itself, it only chooses between this message and the `Failed to start run:` one below. |
 | `Failed to start run: <error>. Reporter disabled - tests will continue without reporting.` | The server is alive but answered with something other than a run. Three attempts were made first, so this is not a blip. |
+| `The server did not answer in time to start the run. Nothing was reported.` | The run was already over, and the server had neither accepted nor refused it 15 seconds later (`grep -n 'END_RUN_START_WAIT_TIMEOUT =' src/constants.mjs`). |
 | `Reporting service appears unavailable. Continuing tests without reporting.` | A result failed to post mid-run. One success resets the count; five consecutive failures print `Multiple service failures detected. Disabling reporter for remaining tests.` and stop reporting for the rest of the run (`grep -n '_serviceUnavailableCount >=' src/reporter.mjs`). |
 | `Attachment skipped: "<name>" (N.NMB) exceeds 200MB limit.` | One file over the per-file cap. Nothing else is affected. |
 | `Attachment skipped: run attachment limit reached (X/Y MB used). Remaining attachments for this run will be skipped.` | The plan's attachment budget for this run is spent. Every remaining attachment of the run is skipped, queued ones included. Results and steps keep reporting. |
@@ -254,6 +272,7 @@ Twelve server codes are never retried, and the warning prints the code by itself
 ## Known Limitations
 
 - **Sharding produces one run per shard.** Each `--shard` is a separate process constructing its own reporter, and there is no merge step, so four shards appear as four launches. Give each a distinct `launch` title, or report from an unsharded job.
+- **An error outside of a test does not say its project.** Playwright does not name one in every version, so with several projects in the config the result stands without a project. Some errors come without a file as well, such as an import that cannot be resolved, and are filed under the config.
 - **A reporting failure is always silent.** This is deliberate, and it means a misconfigured reporter and a working one produce the same green suite. The Run Summary is the only difference.
 - **Runs are not linked to releases.** The reporter reports a launch; attaching launches to a release is done in the app or over [MCP](https://m00nreport.com/documentation/mcp/quick-start).
 

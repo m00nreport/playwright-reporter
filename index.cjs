@@ -59,6 +59,11 @@ class M00NReporterWrapper {
     return this.reporter.onTestEnd(test, result);
   }
 
+  async onError(error) {
+    await this._ensureReady();
+    return this.reporter.onError(error);
+  }
+
   async onEnd(result) {
     await this._ensureReady();
     return this.reporter.onEnd(result);
