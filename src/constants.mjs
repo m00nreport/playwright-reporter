@@ -70,6 +70,10 @@ export const STREAM_UPLOAD_TIMEOUT = 300000; // 5 minutes
 // window, and one behind a server that never answers must still end.
 export const END_RUN_START_WAIT_TIMEOUT = 15000;
 
+// For an error outside of a test (ms). It is sent while the user waits for the run
+// to end, so a server that hangs gets less time than for a test.
+export const OUTSIDE_ERROR_TIMEOUT = 10000;
+
 // Timeout for waiting on pending uploads at run end (ms). A suite with many
 // failures hands over a video and a trace per test, so the backlog is real.
 export const END_UPLOAD_WAIT_TIMEOUT = 300000; // 5 minutes

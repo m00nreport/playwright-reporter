@@ -1,4 +1,5 @@
 import { test, beforeEach, afterEach } from 'node:test';
+import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
 import M00NReporter from '../index.mjs';
@@ -251,4 +252,33 @@ test('a result the server refuses is counted as not reported', async () => {
 
   assert.match(printed, /Outside tests:\s+0\/1 failures reported/);
   assert.equal(sent('/run/end').length, 1, 'and the launch is closed all the same');
+});
+
+test('the note that a run was stopped after maxFailures is no failure of its own', async () => {
+  await runWith([
+    { message: '\u001b[31mTesting stopped early after 1 maximum allowed failures.\u001b[39m' },
+    { message: 'Error: the port is taken' },
+  ]);
+
+  assert.deepEqual(sent().map((body) => body.error.message), ['Error: the port is taken']);
+});
+
+test('a server that stops answering does not hold the end of the run', async () => {
+  const hung = createServer((req, res) => {
+    req.resume();
+    if (req.url.endsWith('/run/start')) res.end(JSON.stringify({ ok: true, runId: 'r1' }));
+  });
+  await new Promise((done) => hung.listen(0, '127.0.0.1', done));
+  try {
+    const reporter = quietReporter(M00NReporter, { url: `http://127.0.0.1:${hung.address().port}` });
+    reporter.outsideErrorTimeout = 200;
+    reporter.onBegin(config(), noTests);
+    reporter.onError({ message: 'x' });
+    const start = performance.now();
+    await reporter.onEnd({ status: 'failed' });
+    assert.ok(performance.now() - start < 5000);
+  } finally {
+    hung.closeAllConnections();
+    hung.close();
+  }
 });

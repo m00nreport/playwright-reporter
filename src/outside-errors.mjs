@@ -14,6 +14,14 @@ const TITLE = 'Error outside of a test';
 const MAX_ERRORS_PER_PLACE = 10;
 
 /**
+ * maxFailures makes Playwright say that it stopped. The tests that failed are the
+ * reason, and they are reported already.
+ */
+export function isStopNote(error) {
+  return /^Testing stopped early after \d+ maximum allowed failures/.test(stripAnsi(String(error?.message || '')));
+}
+
+/**
  * @param {object[]} errors what onError was given
  * @param {object} [config] the Playwright config onBegin was given
  * @returns {{titlePath: string[], filePath: string|null, error: {message: string, stack?: string}}[]}

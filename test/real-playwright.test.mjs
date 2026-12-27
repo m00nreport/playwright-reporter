@@ -38,6 +38,25 @@ describe('the real Playwright', { skip: skipReal, concurrency: 4 }, () => {
     assert.equal(run.runEnds[0].status, 'passed');
   });
 
+  test('every repeat of --repeat-each gets an end, in parallel too', async () => {
+    const run = await runPlaywright({
+      'tests/a.spec.mjs': `${IMPORT}test('ok', async () => { await new Promise((r) => setTimeout(r, 300)); });`,
+    }, { args: ['--repeat-each', '4', '--workers', '4'] });
+
+    assert.equal(run.code, 0, run.output);
+    assert.deepEqual(run.results.map((r) => r.status), ['passed', 'passed', 'passed', 'passed']);
+    assert.equal(new Set(run.results.map((r) => r.testId)).size, 4);
+  });
+
+  test('maxFailures adds no failure of its own', async () => {
+    const run = await runPlaywright({
+      'tests/a.spec.mjs': `${IMPORT}test('breaks', () => { expect(1).toBe(2); }); test('never', () => {});`,
+    }, { config: 'maxFailures: 1' });
+
+    assert.equal(run.code, 1);
+    assert.equal(outside(run).length, 0, run.output);
+  });
+
   test('an unexpected pass is red on every attempt', async () => {
     const run = await runPlaywright({
       'tests/a.spec.mjs': `${IMPORT}test('bug is gone', () => { test.fail(); });`,

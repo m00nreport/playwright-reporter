@@ -65,9 +65,9 @@ export function getTestKey(test) {
 }
 
 // Keyed by attempt, so a retry and a first attempt that overlap keep separate
-// collectors.
+// collectors, and by repeat: --repeat-each runs one title several times at once.
 export function getCollectorKey(test, retry = 0) {
-  return `${getTestKey(test)}##retry:${retry}`;
+  return `${getTestKey(test)}##repeat:${test.repeatEachIndex || 0}##retry:${retry}`;
 }
 
 /**

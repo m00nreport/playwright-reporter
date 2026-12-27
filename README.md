@@ -16,7 +16,7 @@ Official Playwright reporter for [M00N Report](https://m00nreport.com), an AI-na
 
 ## Requirements
 
-Node 18 or newer, and `@playwright/test` 1.40 or newer (recount: `grep -nE '"node"|"@playwright/test"' package.json`).
+Node 20 or newer, and `@playwright/test` 1.40 or newer (recount: `grep -nE '"node"|"@playwright/test"' package.json`).
 
 The Playwright floor is a peer dependency, so npm refuses the install on an older version. Nothing checks it at runtime - the reporter never imports `@playwright/test` - so `--legacy-peer-deps` installs anyway, and any hook that older Playwright does not call simply never fires.
 
