@@ -733,14 +733,7 @@ export default class M00NReporter {
 
   /** Waits for a run/start still in flight, for a bounded time. */
   async waitForRunStart() {
-    let timer;
-    const timeout = new Promise((resolve) => { timer = setTimeout(resolve, this.runStartWait); });
-    try {
-      await Promise.race([this._runStartPromise, timeout]);
-    } catch {
-      // the run-start latch never rejects, but a caller-supplied one might
-    }
-    clearTimeout(timer);
+    await this.http.pause.settle([this._runStartPromise], this.runStartWait);
     if (!this.runId && !this.disabled) {
       this.log('warn', 'The server did not answer in time to start the run. Nothing was reported.');
     }
@@ -807,13 +800,8 @@ export default class M00NReporter {
         
         const waitStart = performance.now();
         
-        // Wait with timeout - max 60 seconds
-        const timeout = new Promise(resolve => setTimeout(() => resolve('timeout'), 60000));
         try {
-          const waitResult = await Promise.race([
-            Promise.allSettled(this.activeTestEndPromises),
-            timeout
-          ]);
+          const waitResult = await this.http.pause.settle(this.activeTestEndPromises, 60000);
           
           if (this.verbose) {
             this.log('perf', `Test reporting wait completed in ${Math.round(performance.now() - waitStart)}ms`);
@@ -845,15 +833,7 @@ export default class M00NReporter {
             queuedUploads: semStats.queued,
           });
           
-          // Wait with generous timeout for attachment uploads
-          const attachmentTimeout = new Promise(resolve => 
-            setTimeout(() => resolve('timeout'), END_UPLOAD_WAIT_TIMEOUT)
-          );
-          
-          const uploadWaitResult = await Promise.race([
-            Promise.allSettled(this.pendingAttachmentUploads),
-            attachmentTimeout
-          ]);
+          const uploadWaitResult = await this.http.pause.settle(this.pendingAttachmentUploads, END_UPLOAD_WAIT_TIMEOUT);
           
           const attachmentWaitDuration = Math.round(performance.now() - attachmentWaitStart);
           
