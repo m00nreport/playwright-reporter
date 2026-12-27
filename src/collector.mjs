@@ -14,7 +14,7 @@ import path from 'path';
 import crypto from 'crypto';
 
 import { MAX_ATTACHMENT_SIZE, LARGE_FILE_THRESHOLD } from './constants.mjs';
-import { stripAnsi, nowIso } from './util.mjs';
+import { stripAnsi, nowIso, attemptVerdict } from './util.mjs';
 
 export class TestCollector {
   constructor(options = {}) {
@@ -28,6 +28,7 @@ export class TestCollector {
     this.annotations = {};
     this.retry = 0;
     this.startedAt = null;
+    this.expectedStatus = 'passed';
     this.steps = [];
     this.stepIndex = 0;
     this.activeSteps = new Map(); // stepObject -> stepData (for nesting)
@@ -290,6 +291,7 @@ export class TestCollector {
   // they travel over multipart instead.
   buildPayload(result, binaryMode = true) {
     const steps = this.finalizeSteps();
+    const { status, error } = attemptVerdict(result, this.expectedStatus);
     
     const payload = {
       testId: this.testId,  // Client-generated UUID (primary identifier)
@@ -300,13 +302,9 @@ export class TestCollector {
       retry: this.retry,
       startedAt: this.startedAt,
       endedAt: nowIso(),
-      status: result.status,
+      status,
       duration: result.duration,
-      error: result.errors?.[0] ? {
-        message: stripAnsi(result.errors[0].message || String(result.errors[0])),
-        stack: stripAnsi(result.errors[0].stack),
-        name: result.errors[0].name,
-      } : null,
+      error,
       steps: steps.map(s => ({
         title: s.title,
         category: s.category,

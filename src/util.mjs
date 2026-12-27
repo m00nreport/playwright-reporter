@@ -31,6 +31,30 @@ export function extractAnnotations(test) {
   return result;
 }
 
+/**
+ * What Playwright makes of one attempt, which is not always what happened in it.
+ *
+ * test.fail() asks for a failure: getting one is a pass, and a pass is the
+ * failure. Only these two pairs turn around - a test.fail() that times out is
+ * still a timeout.
+ */
+export function attemptVerdict(result, expectedStatus) {
+  if (expectedStatus === 'failed') {
+    if (result.status === 'failed') return { status: 'passed', error: null };
+    // Playwright's own words for it.
+    if (result.status === 'passed') return { status: 'failed', error: { message: 'Expected to fail, but passed.' } };
+  }
+  const error = result.errors?.[0];
+  return {
+    status: result.status,
+    error: error ? {
+      message: stripAnsi(error.message || String(error)),
+      stack: stripAnsi(error.stack),
+      name: error.name,
+    } : null,
+  };
+}
+
 export function getFilePath(test) {
   return test?.location?.file || test?.titlePath?.()?.[0] || null;
 }

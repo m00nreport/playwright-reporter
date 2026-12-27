@@ -71,7 +71,7 @@ test('the reporter actually defines the hooks Playwright calls', () => {
   // The floor. If the class ever stops defining these, the assertion above
   // passes over an empty set and proves nothing.
   const defined = hooksOf(M00NReporter);
-  for (const hook of ['onBegin', 'onTestBegin', 'onTestEnd', 'onEnd', 'onStepBegin', 'onStepEnd']) {
+  for (const hook of ['onBegin', 'onTestBegin', 'onTestEnd', 'onEnd', 'onStepBegin', 'onStepEnd', 'onError']) {
     assert.ok(defined.includes(hook), `${hook} should be defined on the reporter`);
   }
 });

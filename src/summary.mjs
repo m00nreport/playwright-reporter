@@ -29,6 +29,9 @@ export function writePerformanceReport(fileLogger, state) {
   
   lines.push('=== Stats ===');
   lines.push(`Tests: ${state.stats.testsReported}/${state.stats.testsStarted} reported`);
+  if (state.stats.outsideFailures > 0) {
+    lines.push(`Outside tests: ${state.stats.outsideFailuresReported}/${state.stats.outsideFailures} failures reported`);
+  }
   lines.push(`Steps: ${state.stats.stepsCounted} collected, ${state.stats.stepsStreamed} streamed`);
   lines.push(`Attachments: ${state.stats.attachmentsCounted}`);
   lines.push(`Errors: ${state.stats.errors}`);
@@ -101,6 +104,9 @@ export function printSummary(state) {
   console.log('─'.repeat(60));
   console.log(`  Run ID:       ${state.runId || 'N/A'}`);
   console.log(`  Tests:        ${state.stats.testsReported}/${state.stats.testsStarted} reported`);
+  if (state.stats.outsideFailures > 0) {
+    console.log(`  Outside tests: ${state.stats.outsideFailuresReported}/${state.stats.outsideFailures} failures reported`);
+  }
   console.log(`  Steps:        ${state.stats.stepsCounted} collected`);
   if (state.realtime) {
     console.log(`  Streamed:     ${state.stats.stepsStreamed} step events`);
